@@ -1,4 +1,4 @@
-const API_BASE_URL = 'http://3.95.239.175:8080';
+const API_BASE_URL = 'http://100.52.102.227:8080';
 
 class ApiService {
   async request(endpoint, options = {}) {

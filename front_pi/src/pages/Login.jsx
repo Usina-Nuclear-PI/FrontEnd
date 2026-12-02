@@ -20,13 +20,14 @@ function Login({ onLogin }) {
       const response = await api.login(email, senha);
 
       if (response.success) {
-        localStorage.setItem('usuario', JSON.stringify(response.usuario));
+        // App.jsx salva o usuário e o tipo no localStorage
         onLogin(tipoUsuario, response.usuario);
       } else {
         setErro(response.message || 'Email ou senha inválidos');
       }
-    } catch (error) {
-      setErro('Erro ao fazer login. Verifique suas credenciais.');
+    } catch {
+      // 401 já volta tratado acima; aqui só cai erro de rede / servidor
+      setErro('Não foi possível conectar à API. Verifique se o servidor está no ar.');
     } finally {
       setCarregando(false);
     }
@@ -48,7 +49,7 @@ function Login({ onLogin }) {
     <div className="login-container">
       <div className="login-card">
         <div className="login-icon">
-          <div className="nuclenai-logo">FI</div>
+          <div className="nuclenai-logo">N</div>
         </div>
 
         <h1 className="login-title">NUCLENAI</h1>
@@ -56,6 +57,7 @@ function Login({ onLogin }) {
 
         <div className="login-tipo-tabs">
           <button
+            type="button"
             className={`tipo-tab ${tipoUsuario === 'admin' ? 'active' : ''}`}
             onClick={() => preencherCredenciais('admin')}
           >
@@ -63,6 +65,7 @@ function Login({ onLogin }) {
             Administrador
           </button>
           <button
+            type="button"
             className={`tipo-tab ${tipoUsuario === 'operador' ? 'active' : ''}`}
             onClick={() => preencherCredenciais('operador')}
           >
@@ -73,31 +76,35 @@ function Login({ onLogin }) {
 
         <form onSubmit={handleSubmit} className="login-form">
           <div className="form-group">
-            <label>
+            <label htmlFor="login-email">
               <Mail size={18} />
               Email
             </label>
             <input
+              id="login-email"
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="seu@email.com"
+              autoComplete="username"
               required
               disabled={carregando}
             />
           </div>
 
           <div className="form-group">
-            <label>
+            <label htmlFor="login-senha">
               <Lock size={18} />
               Senha
             </label>
             <div className="password-input-wrapper">
               <input
-                type={mostrarSenha ? "text" : "password"}
+                id="login-senha"
+                type={mostrarSenha ? 'text' : 'password'}
                 value={senha}
                 onChange={(e) => setSenha(e.target.value)}
                 placeholder="••••••••"
+                autoComplete="current-password"
                 required
                 disabled={carregando}
               />
@@ -105,7 +112,7 @@ function Login({ onLogin }) {
                 type="button"
                 className="toggle-password-btn"
                 onClick={() => setMostrarSenha(!mostrarSenha)}
-                tabIndex={-1}
+                aria-label={mostrarSenha ? 'Ocultar senha' : 'Mostrar senha'}
               >
                 {mostrarSenha ? <EyeOff size={18} /> : <Eye size={18} />}
               </button>
@@ -129,7 +136,7 @@ function Login({ onLogin }) {
         </form>
 
         <p className="login-footer">
-          Acesso protegido • Autenticação e controle de permissões
+          Plataforma de monitoramento • Projeto acadêmico SENAI
         </p>
       </div>
     </div>

@@ -46,7 +46,7 @@ function Layout({ children, userType, usuario, onLogout }) {
       <aside className="sidebar">
         <div className="sidebar-header">
           <div className="sidebar-logo">
-            <div className="logo-icon">FI</div>
+            <div className="logo-icon">N</div>
             <span className="logo-text">NUCLENAI</span>
           </div>
         </div>
@@ -91,7 +91,7 @@ function Layout({ children, userType, usuario, onLogout }) {
               </div>
             </div>
           </div>
-          <button className="logout-btn" onClick={onLogout} title="Sair">
+          <button className="logout-btn" onClick={onLogout} title="Sair" aria-label="Sair">
             <LogOut size={18} />
           </button>
         </div>

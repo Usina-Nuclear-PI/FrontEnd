@@ -1,139 +1,106 @@
-import { useState, useEffect } from 'react';
-import { Download, Calendar, TrendingUp } from 'lucide-react';
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
+import { useState, useEffect, useMemo } from 'react';
+import { Download, Calendar, TrendingUp, Cpu } from 'lucide-react';
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import api from '../services/api';
+import { baixarCsv } from '../utils/csv';
+import { fmt, maisAntigosPrimeiro } from '../utils/regras';
 import './GraficosHistoricos.css';
+
+const CONFIGS = {
+  temperatura: { label: 'Temperatura do reator', code: 'TMP-204', unit: '°C', color: '#e30613' },
+  pressao: { label: 'Pressão do reator', code: 'PRS-082', unit: 'bar', color: '#ffffff' },
+  vazao: { label: 'Vazão do circuito', code: 'FLW-031', unit: 'm³/h', color: '#10b981' },
+  potencia: { label: 'Potência térmica', code: 'PWR-001', unit: 'MW', color: '#f59e0b' },
+  radiacao: { label: 'Radiação', code: 'RAD-015', unit: 'mSv/h', color: '#9ca3af' },
+  vibracao: { label: 'Vibração', code: 'VIB-092', unit: 'mm/s', color: '#ff7a7a' },
+};
 
 function GraficosHistoricos() {
   const [monitoramentos, setMonitoramentos] = useState([]);
+  const [circuitos, setCircuitos] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [erro, setErro] = useState('');
+
+  // Filtros aplicados (só mudam ao clicar em "Aplicar Filtros")
   const [selectedSensor, setSelectedSensor] = useState('temperatura');
   const [timePeriod, setTimePeriod] = useState('100');
+  const [circuito, setCircuito] = useState('todos');
+  // Filtros em edição
   const [tempSelectedSensor, setTempSelectedSensor] = useState('temperatura');
   const [tempTimePeriod, setTempTimePeriod] = useState('100');
+  const [tempCircuito, setTempCircuito] = useState('todos');
 
   useEffect(() => {
+    const fetchData = async () => {
+      try {
+        const [dados, circuitosData] = await Promise.all([api.getMonitoramento(), api.getCircuitos()]);
+        setMonitoramentos(dados);
+        setCircuitos(circuitosData);
+      } catch (err) {
+        console.error('Erro ao carregar dados:', err);
+        setErro('Não foi possível carregar os dados da API.');
+      } finally {
+        setLoading(false);
+      }
+    };
     fetchData();
   }, []);
-
-  const fetchData = async () => {
-    try {
-      const data = await api.getMonitoramento();
-      setMonitoramentos(data);
-    } catch (err) {
-      console.error('Erro ao carregar dados:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const aplicarFiltros = () => {
     setSelectedSensor(tempSelectedSensor);
     setTimePeriod(tempTimePeriod);
+    setCircuito(tempCircuito);
   };
 
-  const getChartData = () => {
-    const sortedData = monitoramentos.sort((a, b) =>
-      new Date(a.dataHora) - new Date(b.dataHora)
-    );
+  const pendente =
+    tempSelectedSensor !== selectedSensor || tempTimePeriod !== timePeriod || tempCircuito !== circuito;
 
-    const limit = parseInt(timePeriod);
-    const filteredData = sortedData.slice(-limit);
+  // Séries de UM circuito (ou todos), ordenadas por data, sem alterar o state
+  const chartData = useMemo(() => {
+    const doCircuito = circuito === 'todos'
+      ? monitoramentos
+      : monitoramentos.filter((m) => String(m.idCircuito) === circuito);
 
-    return filteredData.map(m => ({
-      time: new Date(m.dataHora).toLocaleString('pt-BR', {
-        day: '2-digit',
-        month: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit'
-      }),
-      temperatura: parseFloat(m.temperaturaC || 0),
-      pressao: parseFloat(m.pressaoBar || 0),
-      vazao: parseFloat(m.vazaoM3H || 0),
-      potencia: parseFloat(m.potenciaMw || 0),
-      radiacao: parseFloat(m.radiacaoMsvH || 0),
-      vibracao: parseFloat(m.vibracaoMmS || 0)
-    }));
-  };
+    return maisAntigosPrimeiro(doCircuito)
+      .slice(-parseInt(timePeriod, 10))
+      .map((m) => ({
+        iso: m.dataHora,
+        time: new Date(m.dataHora).toLocaleString('pt-BR', {
+          day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+        }),
+        temperatura: Number(m.temperaturaC) || 0,
+        pressao: Number(m.pressaoBar) || 0,
+        vazao: Number(m.vazaoM3H) || 0,
+        potencia: Number(m.potenciaMw) || 0,
+        radiacao: Number(m.radiacaoMsvH) || 0,
+        vibracao: Number(m.vibracaoMmS) || 0,
+      }));
+  }, [monitoramentos, circuito, timePeriod]);
+
+  const sensorConfig = CONFIGS[selectedSensor] || CONFIGS.temperatura;
+
+  // Sem dados não existe média/máx/mín (antes aparecia NaN e -Infinity)
+  const stats = useMemo(() => {
+    const values = chartData.map((d) => d[selectedSensor]);
+    if (values.length === 0) return { avg: '--', max: '--', min: '--' };
+    const soma = values.reduce((a, b) => a + b, 0);
+    return {
+      avg: fmt(soma / values.length, 2),
+      max: fmt(Math.max(...values), 2),
+      min: fmt(Math.min(...values), 2),
+    };
+  }, [chartData, selectedSensor]);
 
   const exportarDados = () => {
-    const chartData = getChartData();
-
-    // Criar CSV
-    const headers = ['Data/Hora', 'Temperatura (°C)', 'Pressão (bar)', 'Vazão (m³/h)', 'Potência (MW)', 'Radiação (mSv/h)', 'Vibração (mm/s)'];
-    const csvContent = [
-      headers.join(','),
-      ...chartData.map(row =>
-        `${row.time},${row.temperatura},${row.pressao},${row.vazao},${row.potencia},${row.radiacao},${row.vibracao}`
-      )
-    ].join('\n');
-
-    // Download
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = window.URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `graficos_historicos_${new Date().toISOString().split('T')[0]}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    window.URL.revokeObjectURL(url);
+    baixarCsv(
+      `graficos_historicos_${new Date().toISOString().split('T')[0]}.csv`,
+      ['Data/Hora', 'Temperatura (°C)', 'Pressão (bar)', 'Vazão (m³/h)', 'Potência (MW)', 'Radiação (mSv/h)', 'Vibração (mm/s)'],
+      chartData.map((r) => [
+        new Date(r.iso).toLocaleString('pt-BR'),
+        r.temperatura, r.pressao, r.vazao, r.potencia, r.radiacao, r.vibracao,
+      ])
+    );
   };
-
-  const getSensorConfig = () => {
-    const configs = {
-      temperatura: {
-        label: 'Temperatura do reator',
-        code: 'TMP-204',
-        unit: '°C',
-        color: '#ef4444'
-      },
-      pressao: {
-        label: 'Pressão do reator',
-        code: 'PRS-082',
-        unit: 'bar',
-        color: '#3b82f6'
-      },
-      vazao: {
-        label: 'Vazão do circuito',
-        code: 'FLW-031',
-        unit: 'm³/h',
-        color: '#10b981'
-      },
-      potencia: {
-        label: 'Potência térmica',
-        code: 'PWR-001',
-        unit: 'MW',
-        color: '#f59e0b'
-      },
-      radiacao: {
-        label: 'Radiação',
-        code: 'RAD-015',
-        unit: 'mSv/h',
-        color: '#8b5cf6'
-      },
-      vibracao: {
-        label: 'Vibração',
-        code: 'VIB-092',
-        unit: 'mm/s',
-        color: '#ec4899'
-      }
-    };
-    return configs[selectedSensor] || configs.temperatura;
-  };
-
-  const chartData = getChartData();
-  const sensorConfig = getSensorConfig();
-
-  const getStatistics = () => {
-    const values = chartData.map(d => d[selectedSensor]);
-    const avg = (values.reduce((a, b) => a + b, 0) / values.length).toFixed(2);
-    const max = Math.max(...values).toFixed(2);
-    const min = Math.min(...values).toFixed(2);
-    return { avg, max, min };
-  };
-
-  const stats = getStatistics();
 
   if (loading) {
     return (
@@ -149,21 +116,23 @@ function GraficosHistoricos() {
         <div className="header-content">
           <div className="header-label">ANÁLISE</div>
           <h1 className="page-title">Gráficos históricos</h1>
-          <p className="page-description">Compare parâmetros operacionais por período.</p>
+          <p className="page-description">Analise a evolução dos parâmetros operacionais por circuito.</p>
         </div>
-        <button className="btn-export" onClick={exportarDados}>
+        <button className="btn-export" onClick={exportarDados} disabled={chartData.length === 0}>
           <Download size={16} />
-          Exportar dados
+          Exportar CSV
         </button>
       </div>
 
+      {erro && <div className="login-erro" style={{ marginBottom: 16 }}>{erro}</div>}
+
       <div className="filters-card">
         <div className="filter-group">
-          <label>
+          <label htmlFor="graf-param">
             <TrendingUp size={16} />
             Parâmetro
           </label>
-          <select value={tempSelectedSensor} onChange={(e) => setTempSelectedSensor(e.target.value)}>
+          <select id="graf-param" value={tempSelectedSensor} onChange={(e) => setTempSelectedSensor(e.target.value)}>
             <option value="temperatura">Temperatura (°C)</option>
             <option value="pressao">Pressão (bar)</option>
             <option value="vazao">Vazão (m³/h)</option>
@@ -174,11 +143,24 @@ function GraficosHistoricos() {
         </div>
 
         <div className="filter-group">
-          <label>
+          <label htmlFor="graf-circuito">
+            <Cpu size={16} />
+            Circuito
+          </label>
+          <select id="graf-circuito" value={tempCircuito} onChange={(e) => setTempCircuito(e.target.value)}>
+            <option value="todos">Todos (misturado)</option>
+            {circuitos.map((c) => (
+              <option key={c.id} value={String(c.id)}>{c.nome}</option>
+            ))}
+          </select>
+        </div>
+
+        <div className="filter-group">
+          <label htmlFor="graf-registros">
             <Calendar size={16} />
             Registros
           </label>
-          <select value={tempTimePeriod} onChange={(e) => setTempTimePeriod(e.target.value)}>
+          <select id="graf-registros" value={tempTimePeriod} onChange={(e) => setTempTimePeriod(e.target.value)}>
             <option value="50">Últimos 50 registros</option>
             <option value="100">Últimos 100 registros</option>
             <option value="200">Últimos 200 registros</option>
@@ -188,7 +170,7 @@ function GraficosHistoricos() {
         </div>
 
         <button className="btn-apply-filters" onClick={aplicarFiltros}>
-          Aplicar Filtros
+          {pendente ? 'Aplicar Filtros •' : 'Aplicar Filtros'}
         </button>
       </div>
 
@@ -224,46 +206,53 @@ function GraficosHistoricos() {
           </div>
         </div>
         <div className="chart-container">
-          <ResponsiveContainer width="100%" height={450}>
-            <LineChart data={chartData}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--border-color)" />
-              <XAxis
-                dataKey="time"
-                stroke="var(--text-muted)"
-                style={{ fontSize: '11px' }}
-                angle={-45}
-                textAnchor="end"
-                height={80}
-              />
-              <YAxis
-                stroke="var(--text-muted)"
-                style={{ fontSize: '12px' }}
-                label={{
-                  value: sensorConfig.unit,
-                  angle: -90,
-                  position: 'insideLeft',
-                  style: { fill: 'var(--text-muted)', fontSize: '12px' }
-                }}
-              />
-              <Tooltip
-                contentStyle={{
-                  background: 'var(--bg-card)',
-                  border: '1px solid var(--border-color)',
-                  borderRadius: '8px',
-                  color: 'var(--text-primary)'
-                }}
-                formatter={(value) => [`${parseFloat(value).toFixed(2)} ${sensorConfig.unit}`, sensorConfig.label]}
-              />
-              <Line
-                type="monotone"
-                dataKey={selectedSensor}
-                stroke={sensorConfig.color}
-                strokeWidth={2}
-                dot={false}
-                activeDot={{ r: 6 }}
-              />
-            </LineChart>
-          </ResponsiveContainer>
+          {chartData.length === 0 ? (
+            <p style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 48 }}>
+              Sem registros para os filtros selecionados
+            </p>
+          ) : (
+            <ResponsiveContainer width="100%" height={450}>
+              <LineChart data={chartData}>
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--border-color)" />
+                <XAxis
+                  dataKey="time"
+                  stroke="var(--text-muted)"
+                  style={{ fontSize: '11px' }}
+                  angle={-45}
+                  textAnchor="end"
+                  height={80}
+                  minTickGap={24}
+                />
+                <YAxis
+                  stroke="var(--text-muted)"
+                  style={{ fontSize: '12px' }}
+                  label={{
+                    value: sensorConfig.unit,
+                    angle: -90,
+                    position: 'insideLeft',
+                    style: { fill: 'var(--text-muted)', fontSize: '12px' },
+                  }}
+                />
+                <Tooltip
+                  contentStyle={{
+                    background: 'var(--bg-card)',
+                    border: '1px solid var(--border-color)',
+                    borderRadius: '8px',
+                    color: 'var(--text-primary)',
+                  }}
+                  formatter={(value) => [`${Number(value).toFixed(2)} ${sensorConfig.unit}`, sensorConfig.label]}
+                />
+                <Line
+                  type="monotone"
+                  dataKey={selectedSensor}
+                  stroke={sensorConfig.color}
+                  strokeWidth={2}
+                  dot={false}
+                  activeDot={{ r: 6 }}
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          )}
         </div>
       </div>
     </div>

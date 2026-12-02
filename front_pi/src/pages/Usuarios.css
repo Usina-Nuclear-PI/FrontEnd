@@ -2,35 +2,6 @@
   padding: 24px;
 }
 
-.page-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 32px;
-}
-
-.header-content {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.header-content svg {
-  color: var(--accent-blue);
-}
-
-.header-content h1 {
-  font-size: 28px;
-  font-weight: 700;
-  color: var(--text-primary);
-  margin-bottom: 4px;
-}
-
-.header-content p {
-  font-size: 14px;
-  color: var(--text-secondary);
-}
-
 .btn-criar-usuario {
   display: flex;
   align-items: center;
@@ -46,7 +17,7 @@
 }
 
 .btn-criar-usuario:hover {
-  background: #2b7db8;
+  background: #b8050f;
   transform: translateY(-1px);
 }
 
@@ -110,7 +81,7 @@
 }
 
 .btn-submit:hover:not(:disabled) {
-  background: #16a34a;
+  background: #b8050f;
 }
 
 .btn-submit:disabled {
@@ -214,10 +185,9 @@
   .form-row {
     grid-template-columns: 1fr;
   }
+}
 
-  .page-header {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 16px;
-  }
+.btn-deletar:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }

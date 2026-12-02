@@ -1,5 +1,5 @@
 import { Routes, Route, Navigate } from 'react-router-dom';
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import Login from './pages/Login';
 import Layout from './components/Layout';
 import Dashboard from './pages/Dashboard';
@@ -11,35 +11,40 @@ import GraficosHistoricos from './pages/GraficosHistoricos';
 import Relatorios from './pages/Relatorios';
 import Configuracoes from './pages/Configuracoes';
 import Usuarios from './pages/Usuarios';
+import { lerJson, salvarJson } from './utils/storage';
 
 function App() {
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [userType, setUserType] = useState(null);
-  const [usuario, setUsuario] = useState(null);
-
-  useEffect(() => {
-    const usuarioSalvo = localStorage.getItem('usuario');
-    const tipoSalvo = localStorage.getItem('userType');
-    if (usuarioSalvo && tipoSalvo) {
-      setUsuario(JSON.parse(usuarioSalvo));
-      setUserType(tipoSalvo);
-      setIsAuthenticated(true);
+  // Lê o login salvo já no primeiro render (evita piscar a tela de login ao recarregar)
+  const [usuario, setUsuario] = useState(() => lerJson('usuario', null));
+  const [userType, setUserType] = useState(() => {
+    try {
+      return localStorage.getItem('userType');
+    } catch {
+      return null;
     }
-  }, []);
+  });
+  const isAuthenticated = Boolean(usuario && userType);
 
   const handleLogin = (type, userData) => {
     setUserType(type);
     setUsuario(userData);
-    setIsAuthenticated(true);
-    localStorage.setItem('userType', type);
+    salvarJson('usuario', userData);
+    try {
+      localStorage.setItem('userType', type);
+    } catch {
+      // ignora
+    }
   };
 
   const handleLogout = () => {
-    setIsAuthenticated(false);
     setUserType(null);
     setUsuario(null);
-    localStorage.removeItem('usuario');
-    localStorage.removeItem('userType');
+    try {
+      localStorage.removeItem('usuario');
+      localStorage.removeItem('userType');
+    } catch {
+      // ignora
+    }
   };
 
   if (!isAuthenticated) {
@@ -61,6 +66,8 @@ function App() {
         {userType === 'admin' && (
           <Route path="/usuarios" element={<Usuarios />} />
         )}
+        {/* Qualquer rota inexistente (ou /usuarios para operador) volta ao dashboard */}
+        <Route path="*" element={<Navigate to="/dashboard" replace />} />
       </Routes>
     </Layout>
   );

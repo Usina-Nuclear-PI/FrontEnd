@@ -30,7 +30,7 @@
 .logo-icon {
   width: 32px;
   height: 32px;
-  background: linear-gradient(135deg, #3b9dd8 0%, #4dd4e8 100%);
+  background: linear-gradient(135deg, #e30613 0%, #a30410 100%);
   border-radius: 6px;
   display: flex;
   align-items: center;
@@ -137,7 +137,7 @@
 .user-avatar {
   width: 32px;
   height: 32px;
-  background: linear-gradient(135deg, #3b9dd8 0%, #4dd4e8 100%);
+  background: linear-gradient(135deg, #e30613 0%, #a30410 100%);
   border-radius: 6px;
   display: flex;
   align-items: center;
@@ -193,4 +193,17 @@
   margin-left: 200px;
   min-height: 100vh;
   background: var(--bg-primary);
+}
+
+/* Sidebar compacta (só ícones) em telas pequenas */
+@media (max-width: 768px) {
+  .sidebar { width: 64px; }
+  .main-content { margin-left: 64px; }
+  .logo-text,
+  .nav-label,
+  .nav-section-title,
+  .user-details { display: none; }
+  .sidebar-header { padding: 16px 0; }
+  .sidebar-logo { justify-content: center; }
+  .nav-link { justify-content: center; }
 }

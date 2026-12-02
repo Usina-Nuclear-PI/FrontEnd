@@ -196,7 +196,7 @@
 }
 
 .status-acknowledged {
-  background: rgba(59, 157, 216, 0.1);
+  background: rgba(227, 6, 19, 0.1);
   color: var(--accent-blue);
 }
 
@@ -321,8 +321,8 @@
 }
 
 .level-badge.level-info {
-  background: rgba(59, 130, 246, 0.1);
-  color: #3b82f6;
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
 }
 
 .modal-close {
@@ -437,7 +437,7 @@
 }
 
 .btn-acknowledge:hover {
-  background: #16a34a;
+  background: #b8050f;
 }
 
 .btn-secondary {

@@ -275,7 +275,7 @@
 }
 
 .badge-info {
-  background: rgba(59, 157, 216, 0.1);
+  background: rgba(227, 6, 19, 0.1);
   color: var(--accent-blue);
 }
 
@@ -288,7 +288,7 @@
   align-items: center;
   gap: 8px;
   padding: 8px 16px;
-  background: rgba(77, 212, 232, 0.1);
+  background: rgba(255, 90, 95, 0.1);
   border-radius: 6px;
   font-size: 14px;
   font-weight: 600;
@@ -515,18 +515,18 @@
   margin-top: 8px;
 }
 
-.status-badge-status-warning {
+.status-badge-warning {
   background: rgba(251, 191, 36, 0.1);
   color: var(--accent-yellow);
 }
 
-.status-badge-status-critical {
+.status-badge-critical {
   background: rgba(239, 68, 68, 0.1);
   color: var(--accent-red);
 }
 
-.status-badge-status-info {
-  background: rgba(59, 157, 216, 0.1);
+.status-badge-info {
+  background: rgba(227, 6, 19, 0.1);
   color: var(--accent-blue);
 }
 
@@ -553,4 +553,26 @@
   font-size: 18px;
   font-weight: 600;
   color: var(--text-primary);
+}
+
+/* Cores do valor de status (NORMAL já existia; faltavam atenção/crítico/desconhecido) */
+.status-value.status-warning { color: var(--accent-yellow); }
+.status-value.status-critical { color: var(--accent-red); }
+/* .status-info também é usado como texto pequeno nos cards; aqui garante o tamanho do valor */
+.status-value.status-info {
+  font-size: 36px;
+  color: var(--text-primary);
+}
+
+/* Responsivo */
+@media (max-width: 1024px) {
+  .status-grid { grid-template-columns: repeat(2, 1fr); }
+  .content-grid,
+  .bottom-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 640px) {
+  .dashboard { padding: 16px; }
+  .status-grid { grid-template-columns: 1fr; }
+  .page-header { flex-direction: column; }
 }

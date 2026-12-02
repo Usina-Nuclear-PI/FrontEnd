@@ -1,64 +1,67 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Plus, X } from 'lucide-react';
 import api from '../services/api';
+import { TIPOS_SENSOR, estaOnline, referenciaTempo, ultimaPorCircuito } from '../utils/regras';
 import './Equipamentos.css';
 
 function Equipamentos() {
   const [circuitos, setCircuitos] = useState([]);
   const [monitoramentos, setMonitoramentos] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [erro, setErro] = useState('');
   const [mostrarModal, setMostrarModal] = useState(false);
+  // A API não tem cadastro de equipamento: os criados aqui ficam só nesta tela (demonstração)
+  const [extras, setExtras] = useState([]);
   const [novoEquipamento, setNovoEquipamento] = useState({
     nome: '',
     tipo: 'Reator',
-    localizacao: ''
+    localizacao: '',
   });
   const navigate = useNavigate();
 
   useEffect(() => {
+    const fetchData = async () => {
+      try {
+        const [circuitosData, monitoramentosData] = await Promise.all([
+          api.getCircuitos(),
+          api.getMonitoramento(),
+        ]);
+        setCircuitos(circuitosData);
+        setMonitoramentos(monitoramentosData);
+      } catch (err) {
+        console.error('Erro ao carregar dados:', err);
+        setErro('Não foi possível carregar os equipamentos da API.');
+      } finally {
+        setLoading(false);
+      }
+    };
     fetchData();
   }, []);
 
-  const fetchData = async () => {
-    try {
-      const [circuitosData, monitoramentosData] = await Promise.all([
-        api.getCircuitos(),
-        api.getMonitoramento()
-      ]);
-      setCircuitos(circuitosData);
-      setMonitoramentos(monitoramentosData);
-    } catch (err) {
-      console.error('Erro ao carregar dados:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const equipamentosApi = useMemo(() => {
+    const ultimas = ultimaPorCircuito(monitoramentos);
+    const referencia = referenciaTempo(monitoramentos);
+    const sensoresTotal = TIPOS_SENSOR.length;
 
-  const getEquipamentosData = () => {
-    return circuitos.map(circuito => {
-      const readings = monitoramentos.filter(m => m.idCircuito === circuito.id);
-      const latestReading = readings.sort((a, b) =>
-        new Date(b.dataHora) - new Date(a.dataHora)
-      )[0];
+    return circuitos.map((circuito) => {
+      const latest = ultimas.get(circuito.id);
+      const ativo = estaOnline(latest, referencia);
 
-      const lastHour = new Date(Date.now() - 60 * 60 * 1000);
-      const recentReadings = readings.filter(m => new Date(m.dataHora) > lastHour);
-      const sensoresOnline = recentReadings.length;
-      const sensoresTotal = 12; // Estimativa
-      const disponibilidade = ((sensoresOnline / sensoresTotal) * 100).toFixed(1);
+      // Sensor online = circuito com leitura recente e valor presente naquele campo
+      const sensoresOnline = ativo
+        ? TIPOS_SENSOR.filter((t) => latest[t.campo] !== null && latest[t.campo] !== undefined).length
+        : 0;
+      const disponibilidade = (sensoresOnline / sensoresTotal) * 100; // sempre entre 0 e 100
 
       let status = 'Operando';
       let statusClass = 'status-operating';
-
-      if (disponibilidade < 80) {
-        status = 'Atenção';
-        statusClass = 'status-warning';
-      }
-
-      if (disponibilidade < 50) {
+      if (!ativo) {
         status = 'Manutenção';
         statusClass = 'status-maintenance';
+      } else if (disponibilidade < 100) {
+        status = 'Atenção';
+        statusClass = 'status-warning';
       }
 
       return {
@@ -71,30 +74,30 @@ function Equipamentos() {
         status,
         statusClass,
         sensoresOnline,
-        sensoresTotal,
-        disponibilidade
+        disponibilidade: disponibilidade.toFixed(1),
       };
     });
-  };
+  }, [circuitos, monitoramentos]);
 
-  const equipamentos = getEquipamentosData();
+  const equipamentos = [...equipamentosApi, ...extras];
 
-  const handleCadastrarEquipamento = async (e) => {
+  const handleCadastrarEquipamento = (e) => {
     e.preventDefault();
-    try {
-      // Simular cadastro (normalmente seria chamada à API)
-      alert(`Equipamento cadastrado com sucesso!\n\nNome: ${novoEquipamento.nome}\nTipo: ${novoEquipamento.tipo}\nLocalização: ${novoEquipamento.localizacao}`);
-      setMostrarModal(false);
-      setNovoEquipamento({ nome: '', tipo: 'Reator', localizacao: '' });
-      fetchData();
-    } catch (error) {
-      console.error('Erro ao cadastrar equipamento:', error);
-      alert('Erro ao cadastrar equipamento');
-    }
-  };
-
-  const handleVerSensores = (equipId) => {
-    navigate('/sensores');
+    setExtras((atual) => [
+      ...atual,
+      {
+        id: `novo-${atual.length + 1}`,
+        nome: novoEquipamento.nome,
+        tipo: novoEquipamento.tipo,
+        localizacao: novoEquipamento.localizacao,
+        status: 'Sem dados',
+        statusClass: 'status-warning',
+        sensoresOnline: 0,
+        disponibilidade: '0.0',
+      },
+    ]);
+    setMostrarModal(false);
+    setNovoEquipamento({ nome: '', tipo: 'Reator', localizacao: '' });
   };
 
   if (loading) {
@@ -119,8 +122,10 @@ function Equipamentos() {
         </button>
       </div>
 
+      {erro && <div className="login-erro" style={{ marginBottom: 16 }}>{erro}</div>}
+
       <div className="equipamentos-grid">
-        {equipamentos.map(equip => (
+        {equipamentos.map((equip) => (
           <div key={equip.id} className="equipamento-card">
             <div className="equip-header">
               <div className="equip-icon">
@@ -135,7 +140,7 @@ function Equipamentos() {
             <div className="equip-stats">
               <div className="equip-stat">
                 <div className="stat-label">Sensores</div>
-                <div className="stat-value">{equip.sensoresOnline} online</div>
+                <div className="stat-value">{equip.sensoresOnline} de {TIPOS_SENSOR.length} online</div>
               </div>
               <div className="equip-stat">
                 <div className="stat-label">Disponibilidade</div>
@@ -143,10 +148,7 @@ function Equipamentos() {
               </div>
             </div>
 
-            <button
-              onClick={() => handleVerSensores(equip.id)}
-              className="equip-link"
-            >
+            <button onClick={() => navigate('/sensores')} className="equip-link">
               Ver sensores →
             </button>
           </div>
@@ -159,28 +161,30 @@ function Equipamentos() {
           <div className="modal-content" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2>Cadastrar Novo Equipamento</h2>
-              <button className="modal-close" onClick={() => setMostrarModal(false)}>
+              <button className="modal-close" onClick={() => setMostrarModal(false)} aria-label="Fechar">
                 <X size={24} />
               </button>
             </div>
 
             <form onSubmit={handleCadastrarEquipamento} className="modal-body">
               <div className="form-group">
-                <label>Nome do Equipamento</label>
+                <label htmlFor="equip-nome">Nome do Equipamento</label>
                 <input
+                  id="equip-nome"
                   type="text"
                   value={novoEquipamento.nome}
-                  onChange={(e) => setNovoEquipamento({...novoEquipamento, nome: e.target.value})}
+                  onChange={(e) => setNovoEquipamento({ ...novoEquipamento, nome: e.target.value })}
                   placeholder="Ex: Reator Principal 01"
                   required
                 />
               </div>
 
               <div className="form-group">
-                <label>Tipo</label>
+                <label htmlFor="equip-tipo">Tipo</label>
                 <select
+                  id="equip-tipo"
                   value={novoEquipamento.tipo}
-                  onChange={(e) => setNovoEquipamento({...novoEquipamento, tipo: e.target.value})}
+                  onChange={(e) => setNovoEquipamento({ ...novoEquipamento, tipo: e.target.value })}
                 >
                   <option value="Reator">Reator</option>
                   <option value="Bomba">Bomba</option>
@@ -192,11 +196,12 @@ function Equipamentos() {
               </div>
 
               <div className="form-group">
-                <label>Localização</label>
+                <label htmlFor="equip-local">Localização</label>
                 <input
+                  id="equip-local"
                   type="text"
                   value={novoEquipamento.localizacao}
-                  onChange={(e) => setNovoEquipamento({...novoEquipamento, localizacao: e.target.value})}
+                  onChange={(e) => setNovoEquipamento({ ...novoEquipamento, localizacao: e.target.value })}
                   placeholder="Ex: Unidade de geração • Área A"
                   required
                 />

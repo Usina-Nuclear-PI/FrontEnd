@@ -1,30 +1,35 @@
 import { useState, useEffect } from 'react';
 import { Users, Mail, Trash2, UserPlus, Shield } from 'lucide-react';
 import api from '../services/api';
+import { lerJson } from '../utils/storage';
 import './Usuarios.css';
 
 function Usuarios() {
   const [usuarios, setUsuarios] = useState([]);
+  const [carregandoLista, setCarregandoLista] = useState(true);
+  const [erroLista, setErroLista] = useState('');
   const [mostrarForm, setMostrarForm] = useState(false);
-  const [novoUsuario, setNovoUsuario] = useState({
-    nome: '',
-    email: '',
-    senha: ''
-  });
+  const [novoUsuario, setNovoUsuario] = useState({ nome: '', email: '', senha: '' });
   const [carregando, setCarregando] = useState(false);
 
-  useEffect(() => {
-    carregarUsuarios();
-  }, []);
+  const usuarioLogado = lerJson('usuario', null);
 
   const carregarUsuarios = async () => {
     try {
+      setErroLista('');
       const data = await api.getUsuarios();
       setUsuarios(data);
     } catch (error) {
       console.error('Erro ao carregar usuários:', error);
+      setErroLista('Não foi possível carregar os usuários da API.');
+    } finally {
+      setCarregandoLista(false);
     }
   };
+
+  useEffect(() => {
+    carregarUsuarios();
+  }, []);
 
   const handleCriarUsuario = async (e) => {
     e.preventDefault();
@@ -34,7 +39,7 @@ function Usuarios() {
       await api.createUsuario(novoUsuario);
       setMostrarForm(false);
       setNovoUsuario({ nome: '', email: '', senha: '' });
-      carregarUsuarios();
+      await carregarUsuarios();
     } catch (error) {
       console.error('Erro ao criar usuário:', error);
       alert('Erro ao criar usuário');
@@ -47,7 +52,7 @@ function Usuarios() {
     if (window.confirm(`Tem certeza que deseja deletar o usuário "${nome}"?`)) {
       try {
         await api.deleteUsuario(id);
-        carregarUsuarios();
+        await carregarUsuarios();
       } catch (error) {
         console.error('Erro ao deletar usuário:', error);
         alert('Erro ao deletar usuário');
@@ -57,13 +62,12 @@ function Usuarios() {
 
   return (
     <div className="usuarios-page">
+      {/* Mesmo cabeçalho das outras páginas */}
       <div className="page-header">
         <div className="header-content">
-          <Users size={32} />
-          <div>
-            <h1>Gerenciamento de Usuários</h1>
-            <p>Administre os usuários do sistema</p>
-          </div>
+          <div className="header-label">ADMINISTRAÇÃO</div>
+          <h1 className="page-title">Gerenciamento de usuários</h1>
+          <p className="page-description">Administre os usuários do sistema.</p>
         </div>
         <button
           className="btn-criar-usuario"
@@ -80,32 +84,37 @@ function Usuarios() {
           <form onSubmit={handleCriarUsuario}>
             <div className="form-row">
               <div className="form-group">
-                <label>Nome Completo</label>
+                <label htmlFor="usr-nome">Nome Completo</label>
                 <input
+                  id="usr-nome"
                   type="text"
                   value={novoUsuario.nome}
-                  onChange={(e) => setNovoUsuario({...novoUsuario, nome: e.target.value})}
+                  onChange={(e) => setNovoUsuario({ ...novoUsuario, nome: e.target.value })}
                   placeholder="Nome do usuário"
                   required
                 />
               </div>
               <div className="form-group">
-                <label>Email</label>
+                <label htmlFor="usr-email">Email</label>
                 <input
+                  id="usr-email"
                   type="email"
                   value={novoUsuario.email}
-                  onChange={(e) => setNovoUsuario({...novoUsuario, email: e.target.value})}
+                  onChange={(e) => setNovoUsuario({ ...novoUsuario, email: e.target.value })}
                   placeholder="usuario@email.com"
                   required
                 />
               </div>
               <div className="form-group">
-                <label>Senha</label>
+                <label htmlFor="usr-senha">Senha</label>
                 <input
+                  id="usr-senha"
                   type="password"
                   value={novoUsuario.senha}
-                  onChange={(e) => setNovoUsuario({...novoUsuario, senha: e.target.value})}
-                  placeholder="Senha inicial"
+                  onChange={(e) => setNovoUsuario({ ...novoUsuario, senha: e.target.value })}
+                  placeholder="Senha inicial (mín. 6 caracteres)"
+                  minLength={6}
+                  autoComplete="new-password"
                   required
                 />
               </div>
@@ -118,6 +127,8 @@ function Usuarios() {
       )}
 
       <div className="usuarios-lista">
+        {erroLista && <div className="login-erro" style={{ margin: 16 }}>{erroLista}</div>}
+
         <table className="usuarios-table">
           <thead>
             <tr>
@@ -128,36 +139,43 @@ function Usuarios() {
             </tr>
           </thead>
           <tbody>
-            {usuarios.map((usuario) => (
-              <tr key={usuario.id}>
-                <td>#{usuario.id}</td>
-                <td>
-                  <div className="usuario-nome">
-                    <Shield size={16} />
-                    {usuario.nome}
-                  </div>
-                </td>
-                <td>
-                  <div className="usuario-email">
-                    <Mail size={14} />
-                    {usuario.email}
-                  </div>
-                </td>
-                <td>
-                  <button
-                    className="btn-deletar"
-                    onClick={() => handleDeletarUsuario(usuario.id, usuario.nome)}
-                    title="Deletar usuário"
-                  >
-                    <Trash2 size={16} />
-                  </button>
-                </td>
-              </tr>
-            ))}
+            {usuarios.map((usuario) => {
+              const ehVoceMesmo = usuarioLogado && usuarioLogado.id === usuario.id;
+              return (
+                <tr key={usuario.id}>
+                  <td>#{usuario.id}</td>
+                  <td>
+                    <div className="usuario-nome">
+                      <Shield size={16} />
+                      {usuario.nome}{ehVoceMesmo ? ' (você)' : ''}
+                    </div>
+                  </td>
+                  <td>
+                    <div className="usuario-email">
+                      <Mail size={14} />
+                      {usuario.email}
+                    </div>
+                  </td>
+                  <td>
+                    <button
+                      className="btn-deletar"
+                      onClick={() => handleDeletarUsuario(usuario.id, usuario.nome)}
+                      disabled={ehVoceMesmo}
+                      title={ehVoceMesmo ? 'Você não pode excluir o próprio usuário' : 'Deletar usuário'}
+                      aria-label={`Deletar ${usuario.nome}`}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
 
-        {usuarios.length === 0 && (
+        {carregandoLista && <div className="empty-state"><p>Carregando usuários...</p></div>}
+
+        {!carregandoLista && !erroLista && usuarios.length === 0 && (
           <div className="empty-state">
             <Users size={48} />
             <p>Nenhum usuário cadastrado</p>

@@ -1,8 +1,35 @@
-import { useState, useEffect } from 'react';
-import { Plus, TrendingUp, RefreshCw } from 'lucide-react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { Link } from 'react-router-dom';
+import { TrendingUp, RefreshCw } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import api from '../services/api';
+import { carregarConfig } from '../utils/storage';
+import {
+  PARAMETROS,
+  estaOnline,
+  fmt,
+  maisAntigosPrimeiro,
+  maisRecentesPrimeiro,
+  nivelDe,
+  nomeCircuito,
+  normalizar,
+  referenciaTempo,
+  tempo,
+  ultimaPorCircuito,
+} from '../utils/regras';
 import './Dashboard.css';
+
+// Relógio isolado: só ele re-renderiza a cada segundo (antes o dashboard inteiro recarregava)
+function Relogio() {
+  const [agora, setAgora] = useState(() => new Date().toLocaleString('pt-BR'));
+
+  useEffect(() => {
+    const id = setInterval(() => setAgora(new Date().toLocaleString('pt-BR')), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  return <div className="current-time">{agora}</div>;
+}
 
 function Dashboard() {
   const [monitoramentos, setMonitoramentos] = useState([]);
@@ -10,180 +37,107 @@ function Dashboard() {
   const [statusList, setStatusList] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [currentTime, setCurrentTime] = useState(new Date().toLocaleString('pt-BR'));
+  const [circuitoGrafico, setCircuitoGrafico] = useState('');
 
-  useEffect(() => {
-    fetchData();
-    const interval = setInterval(() => {
-      setCurrentTime(new Date().toLocaleString('pt-BR'));
-    }, 1000);
-    return () => clearInterval(interval);
-  }, []);
+  // Widgets visíveis e intervalo de atualização vêm da tela Configurações
+  const config = useMemo(() => carregarConfig(), []);
 
-  const fetchData = async () => {
+  // silencioso = atualização automática (não troca a tela por "Carregando...")
+  const fetchData = useCallback(async (silencioso = false) => {
     try {
-      setLoading(true);
+      if (!silencioso) setLoading(true);
       setError(null);
       const [monitoramentosData, circuitosData, statusData] = await Promise.all([
         api.getMonitoramento(),
         api.getCircuitos(),
-        api.getStatus()
+        api.getStatus(),
       ]);
       setMonitoramentos(monitoramentosData);
       setCircuitos(circuitosData);
       setStatusList(statusData);
     } catch (err) {
-      setError('Erro ao carregar dados da API');
       console.error(err);
+      if (!silencioso) setError('Erro ao carregar dados da API');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  // Processar dados para o dashboard
-  const getLatestReading = () => {
+  useEffect(() => {
+    fetchData();
+    const id = setInterval(() => fetchData(true), config.intervaloSegundos * 1000);
+    return () => clearInterval(id);
+  }, [fetchData, config.intervaloSegundos]);
+
+  const ultimas = useMemo(() => ultimaPorCircuito(monitoramentos), [monitoramentos]);
+  const referencia = useMemo(() => referenciaTempo(monitoramentos), [monitoramentos]);
+
+  const latestReading = useMemo(() => {
     if (monitoramentos.length === 0) return null;
-    return monitoramentos.reduce((latest, current) => {
-      return new Date(current.dataHora) > new Date(latest.dataHora) ? current : latest;
-    });
-  };
+    return monitoramentos.reduce((a, b) => (tempo(b.dataHora) > tempo(a.dataHora) ? b : a));
+  }, [monitoramentos]);
 
-  const getStatusPlanta = () => {
-    const latest = getLatestReading();
-    if (!latest) return { status: 'AGUARDANDO DADOS', className: 'status-warning' };
-
-    const status = statusList.find(s => s.id === latest.idStatus);
-    if (status?.descricao.toLowerCase().includes('normal')) {
-      return { status: 'NORMAL', className: 'status-normal' };
-    }
-    if (status?.descricao.toLowerCase().includes('alerta')) {
-      return { status: 'ATENÇÃO', className: 'status-warning' };
-    }
-    if (status?.descricao.toLowerCase().includes('crítico')) {
-      return { status: 'CRÍTICO', className: 'status-critical' };
-    }
-    return { status: status?.descricao || 'DESCONHECIDO', className: 'status-info' };
-  };
-
-  const getAlertasAtivos = () => {
-    // Usar todos os dados disponíveis
+  // Alertas ATIVOS = situação atual (última leitura de cada circuito)
+  const alertas = useMemo(() => {
     let criticos = 0;
     let atencao = 0;
-
-    monitoramentos.forEach(m => {
-      // Definir limites de alerta
-      if (m.temperaturaC > 350) criticos++;
-      else if (m.temperaturaC > 320) atencao++;
-
-      if (m.pressaoBar > 17) criticos++;
-      else if (m.pressaoBar > 16) atencao++;
-
-      if (m.vibracaoMmS > 10) criticos++;
-      else if (m.vibracaoMmS > 8) atencao++;
-    });
-
-    return { total: criticos + atencao, criticos, atencao };
-  };
-
-  const getSensoresOnline = () => {
-    // Considerar todos os circuitos com leituras
-    const activeCircuits = new Set(
-      monitoramentos.map(m => m.idCircuito)
-    );
-
-    const total = circuitos.length;
-    const online = activeCircuits.size;
-    const disponibilidade = total > 0 ? ((online / total) * 100).toFixed(1) : '0.0';
-
-    return { online, total, disponibilidade };
-  };
-
-  const getEquipamentos = () => {
-    const totalEquipamentos = circuitos.length;
-    const sensores = getSensoresOnline();
-    const emManutencao = totalEquipamentos - sensores.online;
-
-    return { total: totalEquipamentos, operando: sensores.online, emManutencao };
-  };
-
-  const getPowerData = () => {
-    // Pegar últimos 50 registros para o gráfico
-    const recentData = monitoramentos
-      .sort((a, b) => new Date(a.dataHora) - new Date(b.dataHora))
-      .slice(-50);
-
-    // Criar array para o gráfico
-    const chartData = recentData.map((m, index) => ({
-      time: new Date(m.dataHora).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-      value: parseFloat(m.potenciaMw || 0)
-    }));
-
-    return chartData;
-  };
-
-  const getRecentAlerts = () => {
-    // Pegar dados mais recentes
-    const recentData = monitoramentos
-      .sort((a, b) => new Date(b.dataHora) - new Date(a.dataHora))
-      .slice(0, 100);
-
-    const alerts = [];
-
-    recentData.forEach(m => {
-      const circuito = circuitos.find(c => c.id === m.idCircuito);
-      const time = new Date(m.dataHora).toLocaleTimeString('pt-BR', {
-        hour: '2-digit',
-        minute: '2-digit'
+    ultimas.forEach((m) => {
+      PARAMETROS.forEach((p) => {
+        const nivel = nivelDe(m[p.campo], p);
+        if (nivel === 2) criticos++;
+        else if (nivel === 1) atencao++;
       });
-
-      if (m.temperaturaC > 350) {
-        alerts.push({
-          id: `temp-${m.id}`,
-          title: 'Temperatura crítica',
-          sensor: circuito?.nome || `Circuito ${m.idCircuito}`,
-          time,
-          level: 'critical'
-        });
-      } else if (m.temperaturaC > 320) {
-        alerts.push({
-          id: `temp-${m.id}`,
-          title: 'Temperatura elevada',
-          sensor: circuito?.nome || `Circuito ${m.idCircuito}`,
-          time,
-          level: 'warning'
-        });
-      }
-
-      if (m.vibracaoMmS > 10) {
-        alerts.push({
-          id: `vib-${m.id}`,
-          title: 'Vibração crítica',
-          sensor: circuito?.nome || `Circuito ${m.idCircuito}`,
-          time,
-          level: 'critical'
-        });
-      } else if (m.vibracaoMmS > 8) {
-        alerts.push({
-          id: `vib-${m.id}`,
-          title: 'Vibração acima do limite',
-          sensor: circuito?.nome || `Circuito ${m.idCircuito}`,
-          time,
-          level: 'warning'
-        });
-      }
-
-      if (m.pressaoBar > 17) {
-        alerts.push({
-          id: `press-${m.id}`,
-          title: 'Pressão crítica',
-          sensor: circuito?.nome || `Circuito ${m.idCircuito}`,
-          time,
-          level: 'critical'
-        });
-      }
     });
+    return { total: criticos + atencao, criticos, atencao };
+  }, [ultimas]);
 
-    return alerts.slice(0, 4);
+  const recentAlerts = useMemo(() => {
+    const lista = [];
+    maisRecentesPrimeiro(monitoramentos).slice(0, 100).forEach((m) => {
+      const sensor = nomeCircuito(circuitos, m.idCircuito);
+      const time = new Date(m.dataHora).toLocaleString('pt-BR', {
+        day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+      });
+      PARAMETROS.forEach((p) => {
+        const nivel = nivelDe(m[p.campo], p);
+        if (nivel > 0) {
+          lista.push({
+            id: `${p.chave}-${m.id}`,
+            title: nivel === 2 ? p.tituloCritico : p.tituloAtencao,
+            sensor,
+            time,
+            level: nivel === 2 ? 'critical' : 'warning',
+          });
+        }
+      });
+    });
+    return lista.slice(0, 4);
+  }, [monitoramentos, circuitos]);
+
+  // Gráfico: um circuito por vez (misturar circuitos gerava uma linha em zigue-zague)
+  const idGrafico = circuitoGrafico || String(circuitos[0]?.id ?? '');
+  const powerData = useMemo(() => {
+    return maisAntigosPrimeiro(monitoramentos.filter((m) => String(m.idCircuito) === idGrafico))
+      .slice(-50)
+      .map((m) => ({
+        time: new Date(m.dataHora).toLocaleString('pt-BR', {
+          day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+        }),
+        value: Number(m.potenciaMw) || 0,
+      }));
+  }, [monitoramentos, idGrafico]);
+
+  const getStatusPlanta = () => {
+    if (!latestReading) return { status: 'AGUARDANDO DADOS', className: 'status-warning' };
+
+    const status = statusList.find((s) => s.id === latestReading.idStatus);
+    const descricao = normalizar(status?.descricao);
+    if (descricao.includes('normal')) return { status: 'NORMAL', className: 'status-normal' };
+    if (descricao.includes('alerta') || descricao.includes('atencao')) {
+      return { status: 'ATENÇÃO', className: 'status-warning' };
+    }
+    if (descricao.includes('critico')) return { status: 'CRÍTICO', className: 'status-critical' };
+    return { status: status?.descricao || 'DESCONHECIDO', className: 'status-info' };
   };
 
   if (loading) {
@@ -202,19 +156,18 @@ function Dashboard() {
       <div className="dashboard">
         <div className="error-container">
           <p className="error-message">{error}</p>
-          <button onClick={fetchData} className="btn-retry">Tentar novamente</button>
+          <button onClick={() => fetchData()} className="btn-retry">Tentar novamente</button>
         </div>
       </div>
     );
   }
 
-  const latestReading = getLatestReading();
   const statusPlanta = getStatusPlanta();
-  const alertas = getAlertasAtivos();
-  const sensores = getSensoresOnline();
-  const equipamentos = getEquipamentos();
-  const powerData = getPowerData();
-  const recentAlerts = getRecentAlerts();
+  const online = [...ultimas.values()].filter((m) => estaOnline(m, referencia)).length;
+  const totalCircuitos = circuitos.length;
+  const disponibilidade = totalCircuitos > 0 ? ((online / totalCircuitos) * 100).toFixed(1) : '0.0';
+  const offline = Math.max(totalCircuitos - online, 0);
+  const statusBadgeClass = `status-badge-${statusPlanta.className.replace('status-', '')}`;
 
   return (
     <div className="dashboard">
@@ -227,10 +180,10 @@ function Dashboard() {
         <div className="header-status">
           <div className="live-indicator">
             <span className="live-dot"></span>
-            DADOS AO VIVO
+            ATUALIZA A CADA {config.intervaloSegundos}s
           </div>
-          <div className="current-time">{currentTime}</div>
-          <button onClick={fetchData} className="btn-refresh" title="Atualizar dados">
+          <Relogio />
+          <button onClick={() => fetchData()} className="btn-refresh" title="Atualizar dados" aria-label="Atualizar dados">
             <RefreshCw size={16} />
           </button>
         </div>
@@ -246,200 +199,227 @@ function Dashboard() {
           </div>
         </div>
 
-        <div className="status-card">
-          <div className="status-label">ALERTAS ATIVOS</div>
-          <div className="status-value">{String(alertas.total).padStart(2, '0')}</div>
-          <div className="status-info">
-            {alertas.criticos} crítico{alertas.criticos !== 1 ? 's' : ''} • {alertas.atencao} atenção
+        {config.alertasAtivos && (
+          <div className="status-card">
+            <div className="status-label">ALERTAS ATIVOS</div>
+            <div className="status-value">{String(alertas.total).padStart(2, '0')}</div>
+            <div className="status-info">
+              {alertas.criticos} crítico{alertas.criticos !== 1 ? 's' : ''} • {alertas.atencao} atenção
+            </div>
           </div>
-        </div>
+        )}
 
-        <div className="status-card">
-          <div className="status-label">SENSORES ONLINE</div>
-          <div className="status-value">
-            {sensores.online} <span className="status-total">/ {sensores.total}</span>
+        {config.sensoresOnline && (
+          <div className="status-card">
+            <div className="status-label">CIRCUITOS ONLINE</div>
+            <div className="status-value">
+              {online} <span className="status-total">/ {totalCircuitos}</span>
+            </div>
+            <div className="status-info">{disponibilidade}% de disponibilidade</div>
           </div>
-          <div className="status-info">{sensores.disponibilidade}% de disponibilidade</div>
-        </div>
+        )}
 
-        <div className="status-card">
-          <div className="status-label">EQUIPAMENTOS</div>
-          <div className="status-value">
-            {equipamentos.operando} <span className="status-total">/ {equipamentos.total}</span>
+        {config.indicadoresManutencao && (
+          <div className="status-card">
+            <div className="status-label">EQUIPAMENTOS</div>
+            <div className="status-value">
+              {online} <span className="status-total">/ {totalCircuitos}</span>
+            </div>
+            <div className="status-info">
+              {offline > 0 ? `${offline} sem leitura recente` : 'Todos operacionais'}
+            </div>
           </div>
-          <div className="status-info">
-            {equipamentos.emManutencao > 0 ? `${equipamentos.emManutencao} em manutenção` : 'Todos operacionais'}
-          </div>
-        </div>
+        )}
       </div>
 
       {/* Main Content Grid */}
       <div className="content-grid">
-        {/* Reactor Status */}
-        <div className="card reactor-card">
-          <div className="card-header">
-            <div>
-              <div className="card-label">ESTADO OPERACIONAL</div>
-              <h3 className="card-title">Estado do reator</h3>
-            </div>
-            <span className={`status-badge status-badge-${statusPlanta.className}`}>
-              {statusPlanta.status}
-            </span>
-          </div>
-          <div className="reactor-visual">
-            <svg viewBox="0 0 200 200" className="reactor-gauge">
-              <circle cx="100" cy="100" r="70" fill="none" stroke="var(--border-color)" strokeWidth="2" />
-              <circle cx="100" cy="100" r="60" fill="none" stroke="var(--accent-cyan)" strokeWidth="1" opacity="0.3" />
-              <circle cx="100" cy="100" r="50" fill="none" stroke="var(--accent-cyan)" strokeWidth="1" opacity="0.2" />
-              <circle cx="100" cy="100" r="40" fill="var(--bg-card)" stroke="var(--accent-cyan)" strokeWidth="2" />
-              <text x="100" y="95" textAnchor="middle" fill="var(--text-primary)" fontSize="14" fontWeight="600">REATOR</text>
-              <text x="100" y="115" textAnchor="middle" fill="var(--accent-cyan)" fontSize="24" fontWeight="700">
-                {latestReading ? `${latestReading.eficienciaTermicaPct?.toFixed(1) || '0'}%` : '--'}
-              </text>
-              <text x="100" y="130" textAnchor="middle" fill="var(--text-secondary)" fontSize="11">
-                {statusPlanta.status === 'NORMAL' ? 'Operação estável' : 'Monitorando'}
-              </text>
-            </svg>
-          </div>
-          <div className="reactor-metrics">
-            <div className="reactor-metric">
-              <div className="metric-label">Potência térmica</div>
-              <div className="metric-value">
-                {latestReading ? `${latestReading.potenciaMw?.toFixed(1) || '0'} MW` : '--'}
+        {config.estadoReator && (
+          <div className="card reactor-card">
+            <div className="card-header">
+              <div>
+                <div className="card-label">ESTADO OPERACIONAL</div>
+                <h3 className="card-title">Estado do reator</h3>
               </div>
+              <span className={`status-badge ${statusBadgeClass}`}>
+                {statusPlanta.status}
+              </span>
             </div>
-            <div className="reactor-metric">
-              <div className="metric-label">Temperatura</div>
-              <div className="metric-value">
-                {latestReading ? `${latestReading.temperaturaC?.toFixed(1) || '0'} °C` : '--'}
-              </div>
+            <div className="reactor-visual">
+              <svg viewBox="0 0 200 200" className="reactor-gauge">
+                <circle cx="100" cy="100" r="70" fill="none" stroke="var(--border-color)" strokeWidth="2" />
+                <circle cx="100" cy="100" r="60" fill="none" stroke="var(--accent-cyan)" strokeWidth="1" opacity="0.3" />
+                <circle cx="100" cy="100" r="50" fill="none" stroke="var(--accent-cyan)" strokeWidth="1" opacity="0.2" />
+                <circle cx="100" cy="100" r="40" fill="var(--bg-card)" stroke="var(--accent-cyan)" strokeWidth="2" />
+                <text x="100" y="88" textAnchor="middle" fill="var(--text-primary)" fontSize="12" fontWeight="600">EFICIÊNCIA</text>
+                <text x="100" y="112" textAnchor="middle" fill="var(--accent-cyan)" fontSize="24" fontWeight="700">
+                  {latestReading ? `${fmt(latestReading.eficienciaTermicaPct)}%` : '--'}
+                </text>
+                <text x="100" y="130" textAnchor="middle" fill="var(--text-secondary)" fontSize="11">
+                  {statusPlanta.status === 'NORMAL' ? 'Operação estável' : 'Monitorando'}
+                </text>
+              </svg>
             </div>
-            <div className="reactor-metric">
-              <div className="metric-label">Pressão</div>
-              <div className="metric-value">
-                {latestReading ? `${latestReading.pressaoBar?.toFixed(1) || '0'} MPa` : '--'}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Recent Alerts */}
-        <div className="card alerts-card">
-          <div className="card-header">
-            <div>
-              <div className="card-label">ALERTAS</div>
-              <h3 className="card-title">Últimos eventos</h3>
-            </div>
-            <a href="/alertas" className="card-link">Ver todos →</a>
-          </div>
-          <div className="alerts-list">
-            {recentAlerts.length > 0 ? (
-              recentAlerts.map(alert => (
-                <div key={alert.id} className="alert-item">
-                  <div className={`alert-indicator alert-${alert.level}`}></div>
-                  <div className="alert-content">
-                    <div className="alert-title">{alert.title}</div>
-                    <div className="alert-meta">{alert.sensor} • {alert.time}</div>
-                  </div>
-                  <span className={`alert-badge badge-${alert.level}`}>
-                    {alert.level === 'critical' ? 'CRÍTICO' :
-                     alert.level === 'warning' ? 'ATENÇÃO' : 'INFO'}
-                  </span>
+            <div className="reactor-metrics">
+              <div className="reactor-metric">
+                <div className="metric-label">Potência térmica</div>
+                <div className="metric-value">
+                  {latestReading ? `${fmt(latestReading.potenciaMw)} MW` : '--'}
                 </div>
-              ))
-            ) : (
-              <div className="no-alerts">
-                <p>Nenhum alerta recente</p>
-                <p className="no-alerts-sub">Sistema operando normalmente</p>
               </div>
-            )}
+              <div className="reactor-metric">
+                <div className="metric-label">Temperatura</div>
+                <div className="metric-value">
+                  {latestReading ? `${fmt(latestReading.temperaturaC)} °C` : '--'}
+                </div>
+              </div>
+              <div className="reactor-metric">
+                <div className="metric-label">Pressão</div>
+                <div className="metric-value">
+                  {latestReading ? `${fmt(latestReading.pressaoBar)} bar` : '--'}
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
+        )}
+
+        {config.alertasAtivos && (
+          <div className="card alerts-card">
+            <div className="card-header">
+              <div>
+                <div className="card-label">ALERTAS</div>
+                <h3 className="card-title">Últimos eventos</h3>
+              </div>
+              <Link to="/alertas" className="card-link">Ver todos →</Link>
+            </div>
+            <div className="alerts-list">
+              {recentAlerts.length > 0 ? (
+                recentAlerts.map((alert) => (
+                  <div key={alert.id} className="alert-item">
+                    <div className={`alert-indicator alert-${alert.level}`}></div>
+                    <div className="alert-content">
+                      <div className="alert-title">{alert.title}</div>
+                      <div className="alert-meta">{alert.sensor} • {alert.time}</div>
+                    </div>
+                    <span className={`alert-badge badge-${alert.level}`}>
+                      {alert.level === 'critical' ? 'CRÍTICO' : 'ATENÇÃO'}
+                    </span>
+                  </div>
+                ))
+              ) : (
+                <div className="no-alerts">
+                  <p>Nenhum alerta recente</p>
+                  <p className="no-alerts-sub">Sistema operando normalmente</p>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Power Chart */}
-      <div className="card chart-card">
-        <div className="card-header">
-          <div>
-            <div className="card-label">GRÁFICO PRINCIPAL</div>
-            <h3 className="card-title">Potência térmica — últimas 24 horas</h3>
+      {config.graficoPotencia && (
+        <div className="card chart-card">
+          <div className="card-header">
+            <div>
+              <div className="card-label">GRÁFICO PRINCIPAL</div>
+              <h3 className="card-title">Potência térmica — últimos 50 registros</h3>
+            </div>
+            <div className="chart-badge">
+              <TrendingUp size={16} />
+              {latestReading ? `${fmt(latestReading.potenciaMw)} MW` : '-- MW'}
+            </div>
           </div>
-          <div className="chart-badge">
-            <TrendingUp size={16} />
-            {latestReading ? `${latestReading.potenciaMw?.toFixed(1) || '0'} MW` : '-- MW'}
+          <div style={{ marginBottom: 12 }}>
+            <select
+              value={idGrafico}
+              onChange={(e) => setCircuitoGrafico(e.target.value)}
+              aria-label="Circuito do gráfico"
+              style={{
+                background: 'var(--bg-secondary)',
+                color: 'var(--text-primary)',
+                border: '1px solid var(--border-color)',
+                borderRadius: 6,
+                padding: '8px 12px',
+              }}
+            >
+              {circuitos.map((c) => (
+                <option key={c.id} value={String(c.id)}>{c.nome}</option>
+              ))}
+            </select>
+          </div>
+          <div className="chart-container">
+            <ResponsiveContainer width="100%" height={300}>
+              <LineChart data={powerData}>
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--border-color)" />
+                <XAxis dataKey="time" stroke="var(--text-muted)" style={{ fontSize: '12px' }} />
+                <YAxis stroke="var(--text-muted)" style={{ fontSize: '12px' }} />
+                <Tooltip
+                  contentStyle={{
+                    background: 'var(--bg-card)',
+                    border: '1px solid var(--border-color)',
+                    borderRadius: '8px',
+                    color: 'var(--text-primary)',
+                  }}
+                  formatter={(value) => [`${Number(value).toFixed(2)} MW`, 'Potência']}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="value"
+                  stroke="var(--accent-cyan)"
+                  strokeWidth={2}
+                  dot={false}
+                />
+              </LineChart>
+            </ResponsiveContainer>
           </div>
         </div>
-        <div className="chart-container">
-          <ResponsiveContainer width="100%" height={300}>
-            <LineChart data={powerData}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--border-color)" />
-              <XAxis dataKey="time" stroke="var(--text-muted)" style={{ fontSize: '12px' }} />
-              <YAxis stroke="var(--text-muted)" style={{ fontSize: '12px' }} />
-              <Tooltip
-                contentStyle={{
-                  background: 'var(--bg-card)',
-                  border: '1px solid var(--border-color)',
-                  borderRadius: '8px',
-                  color: 'var(--text-primary)'
-                }}
-                formatter={(value) => [`${value.toFixed(2)} MW`, 'Potência']}
-              />
-              <Line
-                type="monotone"
-                dataKey="value"
-                stroke="var(--accent-cyan)"
-                strokeWidth={2}
-                dot={false}
-              />
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
+      )}
 
       {/* Bottom Grid */}
       <div className="bottom-grid">
-        {/* Availability Indicator */}
-        <div className="card availability-card">
-          <div className="card-header">
-            <div>
-              <div className="card-label">INDICADORES</div>
-              <h3 className="card-title">Disponibilidade</h3>
-            </div>
-          </div>
-          <div className="availability-visual">
-            <svg viewBox="0 0 160 160" className="availability-circle">
-              <circle cx="80" cy="80" r="60" fill="none" stroke="var(--border-color)" strokeWidth="8" />
-              <circle
-                cx="80"
-                cy="80"
-                r="60"
-                fill="none"
-                stroke="var(--accent-green)"
-                strokeWidth="8"
-                strokeDasharray="377"
-                strokeDashoffset={377 - (377 * parseFloat(sensores.disponibilidade) / 100)}
-                strokeLinecap="round"
-                transform="rotate(-90 80 80)"
-              />
-              <text x="80" y="75" textAnchor="middle" fill="var(--accent-green)" fontSize="32" fontWeight="700">
-                {sensores.disponibilidade}%
-              </text>
-              <text x="80" y="95" textAnchor="middle" fill="var(--text-secondary)" fontSize="11">de disponibilidade</text>
-            </svg>
-            <div className="availability-stats">
-              <div className="availability-stat">
-                <span className="stat-dot stat-online"></span>
-                <span className="stat-text">Online: <strong>{sensores.online}</strong></span>
-              </div>
-              <div className="availability-stat">
-                <span className="stat-dot stat-offline"></span>
-                <span className="stat-text">Offline: <strong>{sensores.total - sensores.online}</strong></span>
+        {config.sensoresOnline && (
+          <div className="card availability-card">
+            <div className="card-header">
+              <div>
+                <div className="card-label">INDICADORES</div>
+                <h3 className="card-title">Disponibilidade</h3>
               </div>
             </div>
+            <div className="availability-visual">
+              <svg viewBox="0 0 160 160" className="availability-circle">
+                <circle cx="80" cy="80" r="60" fill="none" stroke="var(--border-color)" strokeWidth="8" />
+                <circle
+                  cx="80"
+                  cy="80"
+                  r="60"
+                  fill="none"
+                  stroke="var(--accent-green)"
+                  strokeWidth="8"
+                  strokeDasharray="377"
+                  strokeDashoffset={377 - (377 * parseFloat(disponibilidade)) / 100}
+                  strokeLinecap="round"
+                  transform="rotate(-90 80 80)"
+                />
+                <text x="80" y="75" textAnchor="middle" fill="var(--accent-green)" fontSize="32" fontWeight="700">
+                  {disponibilidade}%
+                </text>
+                <text x="80" y="95" textAnchor="middle" fill="var(--text-secondary)" fontSize="11">de disponibilidade</text>
+              </svg>
+              <div className="availability-stats">
+                <div className="availability-stat">
+                  <span className="stat-dot stat-online"></span>
+                  <span className="stat-text">Online: <strong>{online}</strong></span>
+                </div>
+                <div className="availability-stat">
+                  <span className="stat-dot stat-offline"></span>
+                  <span className="stat-text">Offline: <strong>{offline}</strong></span>
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
+        )}
 
-        {/* Dashboard Info */}
         <div className="card dashboard-info-card">
           <div className="card-header">
             <div>
@@ -453,7 +433,7 @@ function Dashboard() {
               <div className="info-value">{monitoramentos.length.toLocaleString('pt-BR')}</div>
             </div>
             <div className="info-item">
-              <div className="info-label">Circuitos ativos</div>
+              <div className="info-label">Circuitos</div>
               <div className="info-value">{circuitos.length}</div>
             </div>
             <div className="info-item">

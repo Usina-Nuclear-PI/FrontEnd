@@ -1,7 +1,9 @@
-import { useState, useEffect } from 'react';
-import { Search, TrendingUp, Plus, X } from 'lucide-react';
+import { useState, useEffect, useMemo } from 'react';
+import { Link } from 'react-router-dom';
+import { Search, Plus, X } from 'lucide-react';
 import { LineChart, Line, ResponsiveContainer } from 'recharts';
 import api from '../services/api';
+import { TIPOS_SENSOR, estaOnline, fmt, maisRecentesPrimeiro, referenciaTempo } from '../utils/regras';
 import './Sensores.css';
 
 function Sensores() {
@@ -11,135 +13,101 @@ function Sensores() {
   const [filterStatus, setFilterStatus] = useState('todos');
   const [filterType, setFilterType] = useState('todos');
   const [loading, setLoading] = useState(true);
+  const [erro, setErro] = useState('');
   const [mostrarModal, setMostrarModal] = useState(false);
+  // A API não tem endpoint de sensores: os cadastrados aqui ficam só nesta tela (demonstração)
+  const [sensoresManuais, setSensoresManuais] = useState([]);
   const [novoSensor, setNovoSensor] = useState({
     nome: '',
     tipo: 'Temperatura',
-    localizacao: ''
+    localizacao: '',
   });
 
   useEffect(() => {
+    const fetchData = async () => {
+      try {
+        const [monitoramentosData, circuitosData] = await Promise.all([
+          api.getMonitoramento(),
+          api.getCircuitos(),
+        ]);
+        setMonitoramentos(monitoramentosData);
+        setCircuitos(circuitosData);
+      } catch (err) {
+        console.error('Erro ao carregar dados:', err);
+        setErro('Não foi possível carregar os sensores da API.');
+      } finally {
+        setLoading(false);
+      }
+    };
     fetchData();
   }, []);
 
-  const fetchData = async () => {
-    try {
-      setLoading(true);
-      const [monitoramentosData, circuitosData] = await Promise.all([
-        api.getMonitoramento(),
-        api.getCircuitos()
-      ]);
-      setMonitoramentos(monitoramentosData);
-      setCircuitos(circuitosData);
-    } catch (err) {
-      console.error('Erro ao carregar dados:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
+  // Cada circuito tem 1 sensor de cada tipo (temperatura, pressão, vibração, fluxo, radiação).
+  // Antes o tipo era sempre "Fluxo" por causa de vários `if` seguidos que se sobrescreviam.
+  const sensoresApi = useMemo(() => {
+    const referencia = referenciaTempo(monitoramentos);
+    const lista = [];
 
-  const getSensorData = () => {
-    const sensorMap = new Map();
+    circuitos.forEach((circuito) => {
+      const leituras = maisRecentesPrimeiro(monitoramentos.filter((m) => m.idCircuito === circuito.id));
+      if (leituras.length === 0) return;
 
-    // Agrupar por circuito
-    circuitos.forEach(circuito => {
-      const readings = monitoramentos
-        .filter(m => m.idCircuito === circuito.id)
-        .sort((a, b) => new Date(b.dataHora) - new Date(a.dataHora));
+      const latest = leituras[0];
+      const ultimas10 = leituras.slice(0, 10).reverse();
+      const status = estaOnline(latest, referencia) ? 'online' : 'offline';
 
-      if (readings.length > 0) {
-        const latest = readings[0];
-        const last10 = readings.slice(0, 10).reverse();
-
-        // Determinar tipo de sensor baseado nos valores
-        let tipo = 'Temperatura';
-        let valor = latest.temperaturaC;
-        let unidade = '°C';
-        let limite = 320;
-
-        if (latest.pressaoBar > 0) {
-          tipo = 'Pressão';
-          valor = latest.pressaoBar;
-          unidade = 'MPa';
-          limite = 16;
-        }
-
-        if (latest.vibracaoMmS > 0) {
-          tipo = 'Vibração';
-          valor = latest.vibracaoMmS;
-          unidade = 'mm/s';
-          limite = 8;
-        }
-
-        if (latest.vazaoM3H > 0) {
-          tipo = 'Fluxo';
-          valor = latest.vazaoM3H;
-          unidade = 'L/min';
-          limite = 100;
-        }
-
-        // Determinar status
-        let status = 'online';
-        const lastUpdate = new Date(latest.dataHora);
-        const hoursSinceUpdate = (new Date() - lastUpdate) / (1000 * 60 * 60);
-
-        if (hoursSinceUpdate > 1) {
-          status = 'offline';
-        }
-
-        // Gerar dados do gráfico
-        const chartData = last10.map(m => ({
-          value: parseFloat(tipo === 'Temperatura' ? m.temperaturaC :
-                           tipo === 'Pressão' ? m.pressaoBar :
-                           tipo === 'Vibração' ? m.vibracaoMmS : m.vazaoM3H)
-        }));
-
-        sensorMap.set(circuito.id, {
-          id: `${tipo.substring(0, 3).toUpperCase()}-${circuito.id.toString().padStart(3, '0')}`,
-          nome: circuito.nome,
-          tipo,
-          valor: parseFloat(valor).toFixed(1),
-          unidade,
+      TIPOS_SENSOR.forEach((t) => {
+        const valor = Number(latest[t.campo]);
+        const foraDoLimite = t.modo === 'max' ? valor > t.limite : valor < t.limite;
+        lista.push({
+          id: `${t.prefixo}-${String(circuito.id).padStart(3, '0')}`,
+          tipo: t.tipo,
+          valor: fmt(valor, t.campo === 'radiacaoMsvH' ? 3 : 1),
+          unidade: t.unidade,
           status,
-          limite,
-          chartData,
-          localizacao: circuito.nome.includes('Reator') ? 'Reator 02' :
-                       circuito.nome.includes('Bomba') ? 'Bomba primária' :
-                       circuito.nome.includes('Fluxo') ? 'Circuito secundário' : 'Área principal'
+          limite: `${t.modo === 'max' ? 'Máx.' : 'Mín.'}: ${t.limite} ${t.unidade}`,
+          foraDoLimite: Number.isFinite(valor) && foraDoLimite,
+          chartData: ultimas10.map((m) => ({ value: Number(m[t.campo]) || 0 })),
+          localizacao: circuito.nome,
         });
-      }
+      });
     });
 
-    return Array.from(sensorMap.values());
-  };
+    return lista;
+  }, [monitoramentos, circuitos]);
 
-  const sensors = getSensorData();
+  const sensors = [...sensoresApi, ...sensoresManuais];
+  const busca = searchTerm.toLowerCase();
 
-  const filteredSensors = sensors.filter(sensor => {
+  const filteredSensors = sensors.filter((sensor) => {
     const matchesSearch =
-      sensor.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      sensor.nome.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      sensor.tipo.toLowerCase().includes(searchTerm.toLowerCase());
-
+      sensor.id.toLowerCase().includes(busca) ||
+      sensor.localizacao.toLowerCase().includes(busca) ||
+      sensor.tipo.toLowerCase().includes(busca);
     const matchesStatus = filterStatus === 'todos' || sensor.status === filterStatus;
     const matchesType = filterType === 'todos' || sensor.tipo === filterType;
-
     return matchesSearch && matchesStatus && matchesType;
   });
 
-  const handleAdicionarSensor = async (e) => {
+  const handleAdicionarSensor = (e) => {
     e.preventDefault();
-    try {
-      // Simular criação de sensor (normalmente seria uma chamada à API)
-      alert(`Sensor adicionado com sucesso!\n\nNome: ${novoSensor.nome}\nTipo: ${novoSensor.tipo}\nLocalização: ${novoSensor.localizacao}`);
-      setMostrarModal(false);
-      setNovoSensor({ nome: '', tipo: 'Temperatura', localizacao: '' });
-      // Recarregar dados
-      fetchData();
-    } catch (error) {
-      console.error('Erro ao adicionar sensor:', error);
-      alert('Erro ao adicionar sensor');
-    }
+    const tipoInfo = TIPOS_SENSOR.find((t) => t.tipo === novoSensor.tipo);
+    setSensoresManuais((atual) => [
+      ...atual,
+      {
+        id: `${tipoInfo.prefixo}-N${String(atual.length + 1).padStart(2, '0')}`,
+        tipo: tipoInfo.tipo,
+        valor: '--',
+        unidade: tipoInfo.unidade,
+        status: 'offline', // ainda sem leituras
+        limite: `${tipoInfo.modo === 'max' ? 'Máx.' : 'Mín.'}: ${tipoInfo.limite} ${tipoInfo.unidade}`,
+        foraDoLimite: false,
+        chartData: [],
+        localizacao: novoSensor.localizacao || novoSensor.nome,
+      },
+    ]);
+    setMostrarModal(false);
+    setNovoSensor({ nome: '', tipo: 'Temperatura', localizacao: '' });
   };
 
   if (loading) {
@@ -164,13 +132,15 @@ function Sensores() {
         </button>
       </div>
 
+      {erro && <div className="login-erro" style={{ marginBottom: 16 }}>{erro}</div>}
+
       {/* Filtros */}
       <div className="filters-section">
         <div className="search-box">
           <Search size={20} />
           <input
             type="text"
-            placeholder="🔍 Buscar por ID, tipo ou equipamento"
+            placeholder="Buscar por ID, tipo ou circuito"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
           />
@@ -183,17 +153,16 @@ function Sensores() {
           </select>
           <select value={filterType} onChange={(e) => setFilterType(e.target.value)}>
             <option value="todos">Todos os tipos</option>
-            <option value="Temperatura">Temperatura</option>
-            <option value="Pressão">Pressão</option>
-            <option value="Vibração">Vibração</option>
-            <option value="Fluxo">Fluxo</option>
+            {TIPOS_SENSOR.map((t) => (
+              <option key={t.tipo} value={t.tipo}>{t.tipo}</option>
+            ))}
           </select>
         </div>
       </div>
 
       {/* Grid de sensores */}
       <div className="sensors-grid">
-        {filteredSensors.map(sensor => (
+        {filteredSensors.map((sensor) => (
           <div key={sensor.id} className="sensor-card">
             <div className="sensor-header">
               <div className="sensor-info">
@@ -209,12 +178,15 @@ function Sensores() {
               <div className="sensor-type">{sensor.tipo} • {sensor.localizacao}</div>
 
               <div className="sensor-value-section">
-                <div className="sensor-value">
+                <div
+                  className="sensor-value"
+                  style={sensor.foraDoLimite ? { color: 'var(--accent-red)' } : undefined}
+                >
                   {sensor.valor}
                   <span className="sensor-unit">{sensor.unidade}</span>
                 </div>
                 <div className="sensor-limit">
-                  Limite: {sensor.limite} {sensor.unidade}
+                  {sensor.foraDoLimite ? '⚠ Fora do limite — ' : ''}{sensor.limite}
                 </div>
               </div>
 
@@ -234,13 +206,19 @@ function Sensores() {
             </div>
 
             <div className="sensor-footer">
-              <a href={`/sensores/${sensor.id}`} className="sensor-link">
+              <Link to="/graficos-historicos" className="sensor-link">
                 Ver dados →
-              </a>
+              </Link>
             </div>
           </div>
         ))}
       </div>
+
+      {filteredSensors.length === 0 && (
+        <p style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 32 }}>
+          Nenhum sensor encontrado
+        </p>
+      )}
 
       {/* Modal Adicionar Sensor */}
       {mostrarModal && (
@@ -248,43 +226,44 @@ function Sensores() {
           <div className="modal-content" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2>Adicionar Novo Sensor</h2>
-              <button className="modal-close" onClick={() => setMostrarModal(false)}>
+              <button className="modal-close" onClick={() => setMostrarModal(false)} aria-label="Fechar">
                 <X size={24} />
               </button>
             </div>
 
             <form onSubmit={handleAdicionarSensor} className="modal-body">
               <div className="form-group">
-                <label>Nome do Sensor</label>
+                <label htmlFor="sensor-nome">Nome do Sensor</label>
                 <input
+                  id="sensor-nome"
                   type="text"
                   value={novoSensor.nome}
-                  onChange={(e) => setNovoSensor({...novoSensor, nome: e.target.value})}
+                  onChange={(e) => setNovoSensor({ ...novoSensor, nome: e.target.value })}
                   placeholder="Ex: Sensor Primário Reator 1"
                   required
                 />
               </div>
 
               <div className="form-group">
-                <label>Tipo de Sensor</label>
+                <label htmlFor="sensor-tipo">Tipo de Sensor</label>
                 <select
+                  id="sensor-tipo"
                   value={novoSensor.tipo}
-                  onChange={(e) => setNovoSensor({...novoSensor, tipo: e.target.value})}
+                  onChange={(e) => setNovoSensor({ ...novoSensor, tipo: e.target.value })}
                 >
-                  <option value="Temperatura">Temperatura</option>
-                  <option value="Pressão">Pressão</option>
-                  <option value="Vibração">Vibração</option>
-                  <option value="Fluxo">Fluxo</option>
-                  <option value="Radiação">Radiação</option>
+                  {TIPOS_SENSOR.map((t) => (
+                    <option key={t.tipo} value={t.tipo}>{t.tipo}</option>
+                  ))}
                 </select>
               </div>
 
               <div className="form-group">
-                <label>Localização</label>
+                <label htmlFor="sensor-local">Localização</label>
                 <input
+                  id="sensor-local"
                   type="text"
                   value={novoSensor.localizacao}
-                  onChange={(e) => setNovoSensor({...novoSensor, localizacao: e.target.value})}
+                  onChange={(e) => setNovoSensor({ ...novoSensor, localizacao: e.target.value })}
                   placeholder="Ex: Reator 02, Bomba Primária"
                   required
                 />

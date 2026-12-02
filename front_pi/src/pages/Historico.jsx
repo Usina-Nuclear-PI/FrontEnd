@@ -1,88 +1,86 @@
-import { useState, useEffect } from 'react';
-import { Search, Filter } from 'lucide-react';
+import { useState, useEffect, useMemo } from 'react';
+import { Search } from 'lucide-react';
 import api from '../services/api';
+import { PARAMETROS, fmt, nivelDe, nomeCircuito, referenciaTempo, tempo } from '../utils/regras';
 import './Historico.css';
+
+const DIA = 24 * 60 * 60 * 1000;
+const LIMITE_LINHAS = 50;
 
 function Historico() {
   const [monitoramentos, setMonitoramentos] = useState([]);
   const [circuitos, setCircuitos] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [erro, setErro] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
+  const [periodo, setPeriodo] = useState('30');
+  const [filtroNivel, setFiltroNivel] = useState('todos');
 
   useEffect(() => {
+    const fetchData = async () => {
+      try {
+        const [monitoramentosData, circuitosData] = await Promise.all([
+          api.getMonitoramento(),
+          api.getCircuitos(),
+        ]);
+        setMonitoramentos(monitoramentosData);
+        setCircuitos(circuitosData);
+      } catch (err) {
+        console.error('Erro ao carregar dados:', err);
+        setErro('Não foi possível carregar o histórico da API.');
+      } finally {
+        setLoading(false);
+      }
+    };
     fetchData();
   }, []);
 
-  const fetchData = async () => {
-    try {
-      const [monitoramentosData, circuitosData] = await Promise.all([
-        api.getMonitoramento(),
-        api.getCircuitos()
-      ]);
-      setMonitoramentos(monitoramentosData);
-      setCircuitos(circuitosData);
-    } catch (err) {
-      console.error('Erro ao carregar dados:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const generateHistorico = () => {
+  // Eventos reais: toda leitura fora da faixa normal. Nada inventado.
+  const historico = useMemo(() => {
     const eventos = [];
-
-    monitoramentos.forEach(m => {
-      const circuito = circuitos.find(c => c.id === m.idCircuito);
-
-      if (m.temperaturaC > 320) {
-        eventos.push({
-          id: `temp-${m.id}`,
-          data: new Date(m.dataHora),
-          evento: 'Temperatura elevada',
-          nivel: m.temperaturaC > 350 ? 'Crítico' : 'Atenção',
-          reconhecidoPor: 'Matheus Santos',
-          observacao: 'Investigação iniciada.'
-        });
-      }
-
-      if (m.vibracaoMmS > 8) {
-        eventos.push({
-          id: `vib-${m.id}`,
-          data: new Date(m.dataHora),
-          evento: 'Vibração acima do limite',
-          nivel: m.vibracaoMmS > 10 ? 'Crítico' : 'Atenção',
-          reconhecidoPor: 'Ana Costa',
-          observacao: 'Verificação de bomba.'
-        });
-      }
-
-      if (m.pressaoBar > 16) {
-        eventos.push({
-          id: `press-${m.id}`,
-          data: new Date(m.dataHora),
-          evento: 'Pressão oscilante',
-          nivel: m.pressaoBar > 17 ? 'Crítico' : 'Atenção',
-          reconhecidoPor: 'João Lima',
-          observacao: 'Perímetro estabelecido.'
-        });
-      }
+    monitoramentos.forEach((m) => {
+      PARAMETROS.forEach((p) => {
+        const nivel = nivelDe(m[p.campo], p);
+        if (nivel > 0) {
+          eventos.push({
+            id: `${p.chave}-${m.id}`,
+            data: new Date(m.dataHora),
+            evento: nivel === 2 ? p.tituloCritico : p.tituloAtencao,
+            origem: nomeCircuito(circuitos, m.idCircuito),
+            nivel: nivel === 2 ? 'Crítico' : 'Atenção',
+            valor: `${fmt(m[p.campo], p.decimais)} ${p.unidade}`,
+          });
+        }
+      });
     });
-
     return eventos.sort((a, b) => b.data - a.data);
-  };
+  }, [monitoramentos, circuitos]);
 
-  const historico = generateHistorico();
+  // Período contado a partir da leitura mais recente (funciona também com dados de teste antigos)
+  const noPeriodo = useMemo(() => {
+    if (periodo === 'todos') return historico;
+    const limite = referenciaTempo(monitoramentos) - Number(periodo) * DIA;
+    return historico.filter((h) => tempo(h.data) >= limite);
+  }, [historico, monitoramentos, periodo]);
 
-  const stats = {
-    total: historico.length,
-    criticos: historico.filter(h => h.nivel === 'Crítico').length,
-    reconhecidos: Math.floor(historico.length * 0.968),
-    tempoMedio: '04:18'
-  };
+  const stats = useMemo(() => {
+    const criticos = noPeriodo.filter((h) => h.nivel === 'Crítico').length;
+    return {
+      total: noPeriodo.length,
+      criticos,
+      atencao: noPeriodo.length - criticos,
+      circuitos: new Set(noPeriodo.map((h) => h.origem)).size,
+    };
+  }, [noPeriodo]);
 
-  const filteredHistorico = historico.filter(h =>
-    h.evento.toLowerCase().includes(searchTerm.toLowerCase())
-  ).slice(0, 50);
+  const pct = (parte) => (stats.total > 0 ? ((parte / stats.total) * 100).toFixed(1) : '0.0');
+
+  const busca = searchTerm.toLowerCase();
+  const filtrados = noPeriodo.filter((h) =>
+    (filtroNivel === 'todos' || h.nivel === filtroNivel) &&
+    (h.evento.toLowerCase().includes(busca) || h.origem.toLowerCase().includes(busca))
+  );
+  const visiveis = filtrados.slice(0, LIMITE_LINHAS);
 
   if (loading) {
     return (
@@ -97,31 +95,33 @@ function Historico() {
       <div className="page-header">
         <div className="header-content">
           <div className="header-label">MONITORAMENTO</div>
-          <h1 className="page-title">Histórico de alertas</h1>
-          <p className="page-description">Consulte eventos, reconhecimentos e alterações registradas.</p>
+          <h1 className="page-title">Histórico de eventos</h1>
+          <p className="page-description">Leituras fora da faixa normal registradas no período.</p>
         </div>
       </div>
+
+      {erro && <div className="login-erro" style={{ marginBottom: 16 }}>{erro}</div>}
 
       <div className="stats-grid">
         <div className="stat-card">
           <div className="stat-label">TOTAL DE EVENTOS</div>
           <div className="stat-value">{stats.total.toLocaleString('pt-BR')}</div>
-          <div className="stat-info">Últimos 30 dias</div>
+          <div className="stat-info">No período selecionado</div>
         </div>
         <div className="stat-card">
           <div className="stat-label">CRÍTICOS</div>
-          <div className="stat-value">{stats.criticos}</div>
-          <div className="stat-info">{((stats.criticos / stats.total) * 100).toFixed(1)}% do total</div>
+          <div className="stat-value">{stats.criticos.toLocaleString('pt-BR')}</div>
+          <div className="stat-info">{pct(stats.criticos)}% do total</div>
         </div>
         <div className="stat-card">
-          <div className="stat-label">RECONHECIDOS</div>
-          <div className="stat-value">{((stats.reconhecidos / stats.total) * 100).toFixed(1)}%</div>
-          <div className="stat-info">Dentro do SLA</div>
+          <div className="stat-label">ATENÇÃO</div>
+          <div className="stat-value">{stats.atencao.toLocaleString('pt-BR')}</div>
+          <div className="stat-info">{pct(stats.atencao)}% do total</div>
         </div>
         <div className="stat-card">
-          <div className="stat-label">TEMPO MÉDIO</div>
-          <div className="stat-value">{stats.tempoMedio}</div>
-          <div className="stat-info">Até reconhecimento</div>
+          <div className="stat-label">CIRCUITOS AFETADOS</div>
+          <div className="stat-value">{stats.circuitos}</div>
+          <div className="stat-info">Com pelo menos 1 evento</div>
         </div>
       </div>
 
@@ -130,20 +130,22 @@ function Historico() {
           <Search size={20} />
           <input
             type="text"
-            placeholder="🔍 Filtrar histórico"
+            placeholder="Filtrar por evento ou circuito"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
           />
         </div>
         <div className="filters-group">
-          <button className="btn-filter">
-            <Filter size={16} />
-            Filtros avançados
-          </button>
-          <select defaultValue="30dias">
-            <option value="30dias">Últimos 30 dias</option>
-            <option value="60dias">Últimos 60 dias</option>
-            <option value="90dias">Últimos 90 dias</option>
+          <select value={filtroNivel} onChange={(e) => setFiltroNivel(e.target.value)}>
+            <option value="todos">Todos os níveis</option>
+            <option value="Crítico">Crítico</option>
+            <option value="Atenção">Atenção</option>
+          </select>
+          <select value={periodo} onChange={(e) => setPeriodo(e.target.value)}>
+            <option value="7">Últimos 7 dias</option>
+            <option value="30">Últimos 30 dias</option>
+            <option value="90">Últimos 90 dias</option>
+            <option value="todos">Todo o período</option>
           </select>
         </div>
       </div>
@@ -154,27 +156,37 @@ function Historico() {
             <tr>
               <th>DATA</th>
               <th>EVENTO</th>
+              <th>ORIGEM</th>
               <th>NÍVEL</th>
-              <th>RECONHECIDO POR</th>
-              <th>OBSERVAÇÃO</th>
-              <th>ALTERAÇÕES</th>
+              <th>VALOR</th>
             </tr>
           </thead>
           <tbody>
-            {filteredHistorico.map(h => (
+            {visiveis.map((h) => (
               <tr key={h.id}>
                 <td>{h.data.toLocaleDateString('pt-BR')} {h.data.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</td>
                 <td>{h.evento}</td>
+                <td>{h.origem}</td>
                 <td>
                   <span className={`nivel-badge nivel-${h.nivel.toLowerCase()}`}>{h.nivel}</span>
                 </td>
-                <td>{h.reconhecidoPor}</td>
-                <td>{h.observacao}</td>
-                <td>{Math.floor(Math.random() * 4)}</td>
+                <td>{h.valor}</td>
               </tr>
             ))}
+            {visiveis.length === 0 && (
+              <tr>
+                <td colSpan={5} style={{ textAlign: 'center', padding: 24 }}>
+                  Nenhum evento encontrado
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
+        {filtrados.length > LIMITE_LINHAS && (
+          <p style={{ padding: 16, color: 'var(--text-muted)', fontSize: 13 }}>
+            Mostrando os {LIMITE_LINHAS} mais recentes de {filtrados.length.toLocaleString('pt-BR')} eventos.
+          </p>
+        )}
       </div>
     </div>
   );

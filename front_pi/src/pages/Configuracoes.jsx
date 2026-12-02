@@ -1,17 +1,28 @@
 import { useState } from 'react';
+import { carregarConfig, salvarConfig } from '../utils/storage';
 import './Configuracoes.css';
 
-function Configuracoes() {
-  const [configs, setConfigs] = useState({
-    estadoReator: true,
-    alertasAtivos: true,
-    sensoresOnline: true,
-    graficoPotencia: true,
-    indicadoresManutencao: false
-  });
+const ITENS = [
+  { chave: 'estadoReator', nome: 'Estado do reator', desc: 'Exibir estado operacional principal' },
+  { chave: 'alertasAtivos', nome: 'Alertas ativos', desc: 'Quantidade e último evento' },
+  { chave: 'sensoresOnline', nome: 'Sensores online', desc: 'Disponibilidade dos circuitos' },
+  { chave: 'graficoPotencia', nome: 'Gráfico de potência', desc: 'Exibição dos últimos registros' },
+  { chave: 'indicadoresManutencao', nome: 'Indicadores de manutenção', desc: 'Resumo de equipamentos' },
+];
 
-  const toggleConfig = (key) => {
-    setConfigs(prev => ({ ...prev, [key]: !prev[key] }));
+function Configuracoes() {
+  // As configurações são salvas no navegador e o Dashboard lê as mesmas chaves
+  const [configs, setConfigs] = useState(() => carregarConfig());
+  const [salvo, setSalvo] = useState(false);
+
+  const alterar = (chave, valor) => {
+    setConfigs((prev) => ({ ...prev, [chave]: valor }));
+    setSalvo(false);
+  };
+
+  const salvar = () => {
+    salvarConfig(configs);
+    setSalvo(true);
   };
 
   return (
@@ -22,7 +33,10 @@ function Configuracoes() {
           <h1 className="page-title">Configurações</h1>
           <p className="page-description">Personalize os parâmetros e informações exibidas no dashboard.</p>
         </div>
-        <button className="btn-save">Salvar alterações</button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          {salvo && <span style={{ color: 'var(--accent-green)', fontSize: 14 }}>✓ Alterações salvas</span>}
+          <button className="btn-save" onClick={salvar}>Salvar alterações</button>
+        </div>
       </div>
 
       <div className="config-grid">
@@ -33,60 +47,22 @@ function Configuracoes() {
             <h3 className="section-title">Parâmetros visíveis</h3>
           </div>
 
-          <div className="config-item">
-            <div className="config-info">
-              <div className="config-name">Estado do reator</div>
-              <div className="config-desc">Exibir estado Operat.qual principal</div>
+          {ITENS.map((item) => (
+            <div className="config-item" key={item.chave}>
+              <div className="config-info">
+                <div className="config-name">{item.nome}</div>
+                <div className="config-desc">{item.desc}</div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={configs[item.chave]}
+                aria-label={item.nome}
+                className={`toggle-switch ${configs[item.chave] ? 'active' : ''}`}
+                onClick={() => alterar(item.chave, !configs[item.chave])}
+              ></button>
             </div>
-            <div
-              className={`toggle-switch ${configs.estadoReator ? 'active' : ''}`}
-              onClick={() => toggleConfig('estadoReator')}
-            ></div>
-          </div>
-
-          <div className="config-item">
-            <div className="config-info">
-              <div className="config-name">Alertas ativos</div>
-              <div className="config-desc">Quantidade e último avento</div>
-            </div>
-            <div
-              className={`toggle-switch ${configs.alertasAtivos ? 'active' : ''}`}
-              onClick={() => toggleConfig('alertasAtivos')}
-            ></div>
-          </div>
-
-          <div className="config-item">
-            <div className="config-info">
-              <div className="config-name">Sensores online</div>
-              <div className="config-desc">Disponibilidade dos sensores</div>
-            </div>
-            <div
-              className={`toggle-switch ${configs.sensoresOnline ? 'active' : ''}`}
-              onClick={() => toggleConfig('sensoresOnline')}
-            ></div>
-          </div>
-
-          <div className="config-item">
-            <div className="config-info">
-              <div className="config-name">Gráfico de potência</div>
-              <div className="config-desc">Exibição das últimas 24 horas</div>
-            </div>
-            <div
-              className={`toggle-switch ${configs.graficoPotencia ? 'active' : ''}`}
-              onClick={() => toggleConfig('graficoPotencia')}
-            ></div>
-          </div>
-
-          <div className="config-item">
-            <div className="config-info">
-              <div className="config-name">Indicadores de manutenção</div>
-              <div className="config-desc">Resumo de equipamentos</div>
-            </div>
-            <div
-              className={`toggle-switch ${configs.indicadoresManutencao ? 'active' : ''}`}
-              onClick={() => toggleConfig('indicadoresManutencao')}
-            ></div>
-          </div>
+          ))}
         </div>
 
         {/* Preferências */}
@@ -97,42 +73,23 @@ function Configuracoes() {
           </div>
 
           <div className="form-group">
-            <label className="form-label">Intervalo de atualização</label>
-            <select className="form-select" defaultValue="5">
-              <option value="5">5 segundos</option>
-              <option value="10">10 segundos</option>
-              <option value="30">30 segundos</option>
-              <option value="60">1 minuto</option>
+            <label className="form-label" htmlFor="cfg-intervalo">Intervalo de atualização do dashboard</label>
+            <select
+              id="cfg-intervalo"
+              className="form-select"
+              value={configs.intervaloSegundos}
+              onChange={(e) => alterar('intervaloSegundos', Number(e.target.value))}
+            >
+              <option value={5}>5 segundos</option>
+              <option value={10}>10 segundos</option>
+              <option value={30}>30 segundos</option>
+              <option value={60}>1 minuto</option>
             </select>
           </div>
 
-          <div className="form-group">
-            <label className="form-label">Formato de data</label>
-            <select className="form-select" defaultValue="DD/MM/AAAA">
-              <option value="DD/MM/AAAA">DD/MM/AAAA</option>
-              <option value="MM/DD/AAAA">MM/DD/AAAA</option>
-              <option value="AAAA-MM-DD">AAAA-MM-DD</option>
-            </select>
-          </div>
-
-          <div className="form-group">
-            <label className="form-label">Fuso horário</label>
-            <select className="form-select" defaultValue="brasilia">
-              <option value="brasilia">(UTC-03:00) Brasília</option>
-              <option value="utc">(UTC+00:00) UTC</option>
-              <option value="ny">(UTC-05:00) New York</option>
-            </select>
-          </div>
-
-          <div className="form-group">
-            <label className="form-label">Itens por página</label>
-            <select className="form-select" defaultValue="25">
-              <option value="10">10</option>
-              <option value="25">25</option>
-              <option value="50">50</option>
-              <option value="100">100</option>
-            </select>
-          </div>
+          <p style={{ color: 'var(--text-muted)', fontSize: 13 }}>
+            Dica: depois de salvar, volte ao Dashboard para ver as mudanças.
+          </p>
         </div>
       </div>
     </div>

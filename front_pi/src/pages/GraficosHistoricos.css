@@ -20,7 +20,7 @@
 }
 
 .btn-export:hover {
-  background: #2b7db8;
+  background: #b8050f;
   transform: translateY(-1px);
 }
 
@@ -69,7 +69,7 @@
 .filter-group select:focus {
   outline: none;
   border-color: var(--accent-cyan);
-  box-shadow: 0 0 0 3px rgba(59, 157, 216, 0.1);
+  box-shadow: 0 0 0 3px rgba(227, 6, 19, 0.1);
 }
 
 .btn-apply-filters {
@@ -86,7 +86,7 @@
 }
 
 .btn-apply-filters:hover {
-  background: #16a34a;
+  background: #b8050f;
   transform: translateY(-1px);
 }
 
