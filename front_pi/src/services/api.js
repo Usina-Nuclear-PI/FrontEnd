@@ -140,6 +140,31 @@ class ApiService {
     return this.request('/usuarios');
   }
 
+  // Troca a senha de um usuário (usada pelo admin no gerenciamento)
+  async trocarSenha(id, senha) {
+    const response = await fetch(`${API_BASE_URL}/usuarios/${id}/senha`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ senha }),
+    });
+
+    let data;
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+
+    if (!response.ok) {
+      return {
+        success: false,
+        message: data?.message || 'Não foi possível alterar a senha',
+      };
+    }
+
+    return data || { success: true };
+  }
+
   async getUsuarioById(id) {
     return this.request(`/usuarios/${id}`);
   }

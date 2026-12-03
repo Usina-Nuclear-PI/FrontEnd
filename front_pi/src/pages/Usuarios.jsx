@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Users, Mail, Trash2, UserPlus, Shield } from 'lucide-react';
+import { Users, Mail, Trash2, UserPlus, Shield, KeyRound } from 'lucide-react';
 import api from '../services/api';
 import { lerJson } from '../utils/storage';
 import './Usuarios.css';
@@ -11,6 +11,12 @@ function Usuarios() {
   const [mostrarForm, setMostrarForm] = useState(false);
   const [novoUsuario, setNovoUsuario] = useState({ nome: '', email: '', senha: '' });
   const [carregando, setCarregando] = useState(false);
+
+  // Troca de senha (admin pode trocar de qualquer usuário, inclusive a dele)
+  const [usuarioSenha, setUsuarioSenha] = useState(null);
+  const [senhaNova, setSenhaNova] = useState('');
+  const [carregandoSenha, setCarregandoSenha] = useState(false);
+  const [mensagemSenha, setMensagemSenha] = useState({ texto: '', erro: false });
 
   const usuarioLogado = lerJson('usuario', null);
 
@@ -60,6 +66,34 @@ function Usuarios() {
         console.error('Erro ao deletar usuário:', error);
         alert('Erro ao deletar usuário');
       }
+    }
+  };
+
+  const handleAbrirTrocaSenha = (usuario) => {
+    setMensagemSenha({ texto: '', erro: false });
+    setSenhaNova('');
+    // Se clicou de novo no mesmo usuário, fecha; senão abre o painel
+    setUsuarioSenha((atual) => (atual && atual.id === usuario.id ? null : usuario));
+  };
+
+  const handleTrocarSenha = async (e) => {
+    e.preventDefault();
+    setCarregandoSenha(true);
+    setMensagemSenha({ texto: '', erro: false });
+
+    try {
+      const resposta = await api.trocarSenha(usuarioSenha.id, senhaNova);
+      if (resposta.success) {
+        setMensagemSenha({ texto: `Senha de "${usuarioSenha.nome}" atualizada.`, erro: false });
+        setSenhaNova('');
+        setUsuarioSenha(null);
+      } else {
+        setMensagemSenha({ texto: resposta.message || 'Não foi possível alterar a senha', erro: true });
+      }
+    } catch {
+      setMensagemSenha({ texto: 'Não foi possível conectar à API.', erro: true });
+    } finally {
+      setCarregandoSenha(false);
     }
   };
 
@@ -132,6 +166,54 @@ function Usuarios() {
       <div className="usuarios-lista">
         {erroLista && <div className="login-erro" style={{ margin: 16 }}>{erroLista}</div>}
 
+        {mensagemSenha.texto && (
+          <div className={mensagemSenha.erro ? 'login-erro' : 'senha-sucesso'}>
+            {mensagemSenha.texto}
+          </div>
+        )}
+
+        {usuarioSenha && (
+          <div className="form-trocar-senha">
+            <h3>
+              <KeyRound size={18} />
+              Alterar senha {usuarioSenha.id === usuarioLogado?.id ? '(sua senha)' : `de ${usuarioSenha.nome}`}
+            </h3>
+            <form onSubmit={handleTrocarSenha}>
+              <div className="form-row">
+                <div className="form-group">
+                  <label htmlFor="usr-senha-nova">Nova senha</label>
+                  <input
+                    id="usr-senha-nova"
+                    type="password"
+                    value={senhaNova}
+                    onChange={(e) => setSenhaNova(e.target.value)}
+                    placeholder="Mínimo de 6 caracteres"
+                    minLength={6}
+                    autoComplete="new-password"
+                    required
+                    disabled={carregandoSenha}
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="btn-submit"
+                  disabled={carregandoSenha}
+                >
+                  {carregandoSenha ? 'Salvando...' : 'Salvar nova senha'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-cancelar-senha"
+                  onClick={() => setUsuarioSenha(null)}
+                  disabled={carregandoSenha}
+                >
+                  Cancelar
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
         <table className="usuarios-table">
           <thead>
             <tr>
@@ -160,15 +242,25 @@ function Usuarios() {
                     </div>
                   </td>
                   <td>
-                    <button
-                      className="btn-deletar"
-                      onClick={() => handleDeletarUsuario(usuario.id, usuario.nome)}
-                      disabled={ehVoceMesmo}
-                      title={ehVoceMesmo ? 'Você não pode excluir o próprio usuário' : 'Deletar usuário'}
-                      aria-label={`Deletar ${usuario.nome}`}
-                    >
-                      <Trash2 size={16} />
-                    </button>
+                    <div className="acoes-usuario">
+                      <button
+                        className="btn-senha"
+                        onClick={() => handleAbrirTrocaSenha(usuario)}
+                        title={usuarioSenha?.id === usuario.id ? 'Fechar' : 'Alterar senha'}
+                        aria-label={`Alterar senha de ${usuario.nome}`}
+                      >
+                        <KeyRound size={16} />
+                      </button>
+                      <button
+                        className="btn-deletar"
+                        onClick={() => handleDeletarUsuario(usuario.id, usuario.nome)}
+                        disabled={ehVoceMesmo}
+                        title={ehVoceMesmo ? 'Você não pode excluir o próprio usuário' : 'Deletar usuário'}
+                        aria-label={`Deletar ${usuario.nome}`}
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               );

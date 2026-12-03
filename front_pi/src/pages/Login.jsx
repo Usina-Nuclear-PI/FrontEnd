@@ -3,15 +3,6 @@ import { LogIn, Mail, Lock, Eye, EyeOff } from 'lucide-react';
 import api from '../services/api';
 import './Login.css';
 
-// A API não devolve o tipo do usuário, então ele é derivado do e-mail:
-// contas "admin@..." entram como administrador, as demais como operador.
-function tipoDoUsuario(email) {
-  return String(email || '')
-    .trim()
-    .toLowerCase()
-    .startsWith('admin') ? 'admin' : 'operador';
-}
-
 function Login({ onLogin }) {
   const [email, setEmail] = useState('');
   const [senha, setSenha] = useState('');
@@ -28,8 +19,9 @@ function Login({ onLogin }) {
       const response = await api.login(email, senha);
 
       if (response.success) {
-        // App.jsx salva o usuário e o tipo no localStorage
-        onLogin(tipoDoUsuario(response.usuario?.email || email), response.usuario);
+        // O tipo (admin/operador) vem autenticado do back no usuário
+        const tipo = response.usuario?.tipo === 'admin' ? 'admin' : 'operador';
+        onLogin(tipo, response.usuario);
       } else {
         setErro(response.message || 'Email ou senha inválidos');
       }
