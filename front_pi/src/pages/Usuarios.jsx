@@ -28,7 +28,10 @@ function Usuarios() {
   };
 
   useEffect(() => {
-    carregarUsuarios();
+    // Carga adiada (setTimeout) para não chamar setState
+    // sincronamente dentro do efeito (evita render em cascata)
+    const carga = setTimeout(() => carregarUsuarios(), 0);
+    return () => clearTimeout(carga);
   }, []);
 
   const handleCriarUsuario = async (e) => {

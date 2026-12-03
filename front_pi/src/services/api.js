@@ -1,4 +1,4 @@
-const API_BASE_URL = 'http://100.52.102.227:8080';
+const API_BASE_URL = 'http://localhost:8080';
 
 class ApiService {
   async request(endpoint, options = {}) {
@@ -114,7 +114,7 @@ class ApiService {
       body: JSON.stringify({ email, senha }),
     });
 
-    let data = null;
+    let data;
     try {
       data = await response.json();
     } catch {

@@ -64,9 +64,14 @@ function Dashboard() {
   }, []);
 
   useEffect(() => {
-    fetchData();
+    // Primeira carga adiada (setTimeout) para não chamar setState
+    // sincronamente dentro do efeito (evita render em cascata)
+    const primeiraCarga = setTimeout(() => fetchData(), 0);
     const id = setInterval(() => fetchData(true), config.intervaloSegundos * 1000);
-    return () => clearInterval(id);
+    return () => {
+      clearTimeout(primeiraCarga);
+      clearInterval(id);
+    };
   }, [fetchData, config.intervaloSegundos]);
 
   const ultimas = useMemo(() => ultimaPorCircuito(monitoramentos), [monitoramentos]);
@@ -246,16 +251,17 @@ function Dashboard() {
               </span>
             </div>
             <div className="reactor-visual">
-              <svg viewBox="0 0 200 200" className="reactor-gauge">
-                <circle cx="100" cy="100" r="70" fill="none" stroke="var(--border-color)" strokeWidth="2" />
-                <circle cx="100" cy="100" r="60" fill="none" stroke="var(--accent-cyan)" strokeWidth="1" opacity="0.3" />
-                <circle cx="100" cy="100" r="50" fill="none" stroke="var(--accent-cyan)" strokeWidth="1" opacity="0.2" />
-                <circle cx="100" cy="100" r="40" fill="var(--bg-card)" stroke="var(--accent-cyan)" strokeWidth="2" />
-                <text x="100" y="88" textAnchor="middle" fill="var(--text-primary)" fontSize="12" fontWeight="600">EFICIÊNCIA</text>
-                <text x="100" y="112" textAnchor="middle" fill="var(--accent-cyan)" fontSize="24" fontWeight="700">
+              <svg viewBox="0 0 200 200" className="reactor-gauge" role="img" aria-label="Eficiência do reator">
+                <circle cx="100" cy="100" r="82" fill="none" stroke="var(--border-color)" strokeWidth="2" />
+                <circle cx="100" cy="100" r="72" fill="none" stroke="var(--accent-cyan)" strokeWidth="1" opacity="0.3" />
+                <circle cx="100" cy="100" r="62" fill="none" stroke="var(--accent-cyan)" strokeWidth="1" opacity="0.2" />
+                {/* Círculo interno grande o suficiente para conter os três textos */}
+                <circle cx="100" cy="100" r="56" fill="var(--bg-card)" stroke="var(--accent-cyan)" strokeWidth="2" />
+                <text x="100" y="82" textAnchor="middle" fill="var(--text-primary)" fontSize="11" fontWeight="600" letterSpacing="1">EFICIÊNCIA</text>
+                <text x="100" y="112" textAnchor="middle" fill="var(--accent-cyan)" fontSize="26" fontWeight="700">
                   {latestReading ? `${fmt(latestReading.eficienciaTermicaPct)}%` : '--'}
                 </text>
-                <text x="100" y="130" textAnchor="middle" fill="var(--text-secondary)" fontSize="11">
+                <text x="100" y="132" textAnchor="middle" fill="var(--text-secondary)" fontSize="10">
                   {statusPlanta.status === 'NORMAL' ? 'Operação estável' : 'Monitorando'}
                 </text>
               </svg>

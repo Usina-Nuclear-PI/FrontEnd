@@ -51,42 +51,6 @@
   margin-bottom: 32px;
 }
 
-.login-tipo-tabs {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 24px;
-  background: var(--bg-card);
-  padding: 4px;
-  border-radius: 8px;
-}
-
-.tipo-tab {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 12px;
-  background: transparent;
-  border: none;
-  border-radius: 6px;
-  color: var(--text-secondary);
-  font-size: 14px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.tipo-tab:hover {
-  color: var(--text-primary);
-  background: var(--bg-hover);
-}
-
-.tipo-tab.active {
-  background: var(--accent-blue);
-  color: white;
-}
-
 .login-form {
   text-align: left;
 }
@@ -161,7 +125,7 @@
   background: rgba(239, 68, 68, 0.1);
   border: 1px solid rgba(239, 68, 68, 0.3);
   border-radius: 8px;
-  color: #ef4444;
+  color: var(--accent-red);
   font-size: 13px;
   margin-bottom: 20px;
   text-align: center;
@@ -194,81 +158,6 @@
 .login-button:disabled {
   opacity: 0.6;
   cursor: not-allowed;
-}
-
-.login-prompt {
-  font-size: 14px;
-  color: var(--text-secondary);
-  margin-bottom: 20px;
-  text-align: left;
-}
-
-.login-options {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  margin-bottom: 32px;
-}
-
-.login-option {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 20px;
-  background: var(--bg-card);
-  border: 1px solid var(--border-color);
-  border-radius: 12px;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  text-align: left;
-}
-
-.login-option:hover {
-  background: var(--bg-hover);
-  border-color: var(--accent-blue);
-  transform: translateX(4px);
-}
-
-.option-icon {
-  width: 48px;
-  height: 48px;
-  border-radius: 8px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.admin-icon {
-  background: linear-gradient(135deg, #3a3a3a 0%, #1c1c1c 100%);
-}
-
-.operator-icon {
-  background: linear-gradient(135deg, #e30613 0%, #a30410 100%);
-}
-
-.option-content h3 {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--text-primary);
-  margin-bottom: 4px;
-}
-
-.option-content p {
-  font-size: 13px;
-  color: var(--text-secondary);
-}
-
-.option-arrow {
-  margin-left: auto;
-  font-size: 20px;
-  color: var(--text-muted);
-  transition: transform 0.2s ease;
-}
-
-.login-option:hover .option-arrow {
-  transform: translateX(4px);
-  color: var(--accent-blue);
 }
 
 .login-footer {

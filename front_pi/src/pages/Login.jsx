@@ -1,10 +1,18 @@
 import { useState } from 'react';
-import { User, Settings, LogIn, Mail, Lock, Eye, EyeOff } from 'lucide-react';
+import { LogIn, Mail, Lock, Eye, EyeOff } from 'lucide-react';
 import api from '../services/api';
 import './Login.css';
 
+// A API não devolve o tipo do usuário, então ele é derivado do e-mail:
+// contas "admin@..." entram como administrador, as demais como operador.
+function tipoDoUsuario(email) {
+  return String(email || '')
+    .trim()
+    .toLowerCase()
+    .startsWith('admin') ? 'admin' : 'operador';
+}
+
 function Login({ onLogin }) {
-  const [tipoUsuario, setTipoUsuario] = useState('admin');
   const [email, setEmail] = useState('');
   const [senha, setSenha] = useState('');
   const [erro, setErro] = useState('');
@@ -21,7 +29,7 @@ function Login({ onLogin }) {
 
       if (response.success) {
         // App.jsx salva o usuário e o tipo no localStorage
-        onLogin(tipoUsuario, response.usuario);
+        onLogin(tipoDoUsuario(response.usuario?.email || email), response.usuario);
       } else {
         setErro(response.message || 'Email ou senha inválidos');
       }
@@ -33,18 +41,6 @@ function Login({ onLogin }) {
     }
   };
 
-  const preencherCredenciais = (tipo) => {
-    setTipoUsuario(tipo);
-    if (tipo === 'admin') {
-      setEmail('admin@nuclenai.com');
-      setSenha('admin123');
-    } else {
-      setEmail('operador@nuclenai.com');
-      setSenha('operador123');
-    }
-    setErro('');
-  };
-
   return (
     <div className="login-container">
       <div className="login-card">
@@ -54,25 +50,6 @@ function Login({ onLogin }) {
 
         <h1 className="login-title">NUCLENAI</h1>
         <p className="login-subtitle">Plataforma de monitoramento operacional</p>
-
-        <div className="login-tipo-tabs">
-          <button
-            type="button"
-            className={`tipo-tab ${tipoUsuario === 'admin' ? 'active' : ''}`}
-            onClick={() => preencherCredenciais('admin')}
-          >
-            <User size={18} />
-            Administrador
-          </button>
-          <button
-            type="button"
-            className={`tipo-tab ${tipoUsuario === 'operador' ? 'active' : ''}`}
-            onClick={() => preencherCredenciais('operador')}
-          >
-            <Settings size={18} />
-            Operador
-          </button>
-        </div>
 
         <form onSubmit={handleSubmit} className="login-form">
           <div className="form-group">
