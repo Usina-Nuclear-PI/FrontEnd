@@ -1,15 +1,17 @@
 import { useState, useEffect, useMemo } from 'react';
 import { Search } from 'lucide-react';
 import api from '../services/api';
-import { PARAMETROS, fmt, nivelDe, nomeCircuito, referenciaTempo, tempo } from '../utils/regras';
+import { gerarAlertas } from '../utils/alertas';
+import { referenciaTempo } from '../utils/regras';
 import './Historico.css';
 
 const DIA = 24 * 60 * 60 * 1000;
-const LIMITE_LINHAS = 50;
+const LIMITE_LINHAS = 100;
 
 function Historico() {
   const [monitoramentos, setMonitoramentos] = useState([]);
   const [circuitos, setCircuitos] = useState([]);
+  const [statusList, setStatusList] = useState([]);
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
@@ -19,12 +21,14 @@ function Historico() {
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const [monitoramentosData, circuitosData] = await Promise.all([
+        const [monitoramentosData, circuitosData, statusData] = await Promise.all([
           api.getMonitoramento(),
           api.getCircuitos(),
+          api.getStatus(),
         ]);
         setMonitoramentos(monitoramentosData);
         setCircuitos(circuitosData);
+        setStatusList(statusData);
       } catch (err) {
         console.error('Erro ao carregar dados:', err);
         setErro('Não foi possível carregar o histórico da API.');
@@ -35,50 +39,39 @@ function Historico() {
     fetchData();
   }, []);
 
-  // Eventos reais: toda leitura fora da faixa normal. Nada inventado.
-  const historico = useMemo(() => {
-    const eventos = [];
-    monitoramentos.forEach((m) => {
-      PARAMETROS.forEach((p) => {
-        const nivel = nivelDe(m[p.campo], p);
-        if (nivel > 0) {
-          eventos.push({
-            id: `${p.chave}-${m.id}`,
-            data: new Date(m.dataHora),
-            evento: nivel === 2 ? p.tituloCritico : p.tituloAtencao,
-            origem: nomeCircuito(circuitos, m.idCircuito),
-            nivel: nivel === 2 ? 'Crítico' : 'Atenção',
-            valor: `${fmt(m[p.campo], p.decimais)} ${p.unidade}`,
-          });
-        }
-      });
-    });
-    return eventos.sort((a, b) => b.data - a.data);
-  }, [monitoramentos, circuitos]);
+  // Eventos = o que de fato aconteceu: mudanças de estado operacional
+  // registradas pela própria planta (alerta/desligamento) e parâmetros que
+  // saíram da faixa operacional do seu circuito. Nada inventado.
+  const eventos = useMemo(
+    () => gerarAlertas(monitoramentos, circuitos, statusList),
+    [monitoramentos, circuitos, statusList]
+  );
 
   // Período contado a partir da leitura mais recente (funciona também com dados de teste antigos)
   const noPeriodo = useMemo(() => {
-    if (periodo === 'todos') return historico;
+    if (periodo === 'todos') return eventos;
     const limite = referenciaTempo(monitoramentos) - Number(periodo) * DIA;
-    return historico.filter((h) => tempo(h.data) >= limite);
-  }, [historico, monitoramentos, periodo]);
+    return eventos.filter((e) => e.dataHora.getTime() >= limite);
+  }, [eventos, monitoramentos, periodo]);
 
   const stats = useMemo(() => {
-    const criticos = noPeriodo.filter((h) => h.nivel === 'Crítico').length;
+    const criticos = noPeriodo.filter((e) => e.nivel === 'Crítico').length;
     return {
       total: noPeriodo.length,
       criticos,
       atencao: noPeriodo.length - criticos,
-      circuitos: new Set(noPeriodo.map((h) => h.origem)).size,
+      circuitos: new Set(noPeriodo.map((e) => e.origem)).size,
     };
   }, [noPeriodo]);
 
   const pct = (parte) => (stats.total > 0 ? ((parte / stats.total) * 100).toFixed(1) : '0.0');
 
   const busca = searchTerm.toLowerCase();
-  const filtrados = noPeriodo.filter((h) =>
-    (filtroNivel === 'todos' || h.nivel === filtroNivel) &&
-    (h.evento.toLowerCase().includes(busca) || h.origem.toLowerCase().includes(busca))
+  const filtrados = noPeriodo.filter((e) =>
+    (filtroNivel === 'todos' || e.nivel === filtroNivel) &&
+    (e.alerta.toLowerCase().includes(busca) ||
+      e.origem.toLowerCase().includes(busca) ||
+      e.descricao.toLowerCase().includes(busca))
   );
   const visiveis = filtrados.slice(0, LIMITE_LINHAS);
 
@@ -96,7 +89,10 @@ function Historico() {
         <div className="header-content">
           <div className="header-label">MONITORAMENTO</div>
           <h1 className="page-title">Histórico de eventos</h1>
-          <p className="page-description">Leituras fora da faixa normal registradas no período.</p>
+          <p className="page-description">
+            Ocorrências reais no período: desligamentos e estados de alerta
+            registrados pela operação, e parâmetros fora da faixa do seu circuito.
+          </p>
         </div>
       </div>
 
@@ -130,7 +126,7 @@ function Historico() {
           <Search size={20} />
           <input
             type="text"
-            placeholder="Filtrar por evento ou circuito"
+            placeholder="Filtrar por evento, circuito ou descrição"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
           />
@@ -158,19 +154,22 @@ function Historico() {
               <th>EVENTO</th>
               <th>ORIGEM</th>
               <th>NÍVEL</th>
-              <th>VALOR</th>
+              <th>DETALHE</th>
             </tr>
           </thead>
           <tbody>
-            {visiveis.map((h) => (
-              <tr key={h.id}>
-                <td>{h.data.toLocaleDateString('pt-BR')} {h.data.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</td>
-                <td>{h.evento}</td>
-                <td>{h.origem}</td>
+            {visiveis.map((e) => (
+              <tr key={e.id}>
                 <td>
-                  <span className={`nivel-badge nivel-${h.nivel.toLowerCase()}`}>{h.nivel}</span>
+                  {e.dataHora.toLocaleDateString('pt-BR')}{' '}
+                  {e.dataHora.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
                 </td>
-                <td>{h.valor}</td>
+                <td>{e.alerta}</td>
+                <td>{e.origem}</td>
+                <td>
+                  <span className={`nivel-badge nivel-${e.nivel.toLowerCase()}`}>{e.nivel}</span>
+                </td>
+                <td>{e.descricao}</td>
               </tr>
             ))}
             {visiveis.length === 0 && (
@@ -184,7 +183,8 @@ function Historico() {
         </table>
         {filtrados.length > LIMITE_LINHAS && (
           <p style={{ padding: 16, color: 'var(--text-muted)', fontSize: 13 }}>
-            Mostrando os {LIMITE_LINHAS} mais recentes de {filtrados.length.toLocaleString('pt-BR')} eventos.
+            Mostrando os {LIMITE_LINHAS} mais recentes de{' '}
+            {filtrados.length.toLocaleString('pt-BR')} eventos.
           </p>
         )}
       </div>

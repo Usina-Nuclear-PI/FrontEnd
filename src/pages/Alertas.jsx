@@ -11,6 +11,7 @@ const CHAVE_RECONHECIDOS = 'alertasReconhecidos';
 function Alertas() {
   const [monitoramentos, setMonitoramentos] = useState([]);
   const [circuitos, setCircuitos] = useState([]);
+  const [statusList, setStatusList] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterLevel, setFilterLevel] = useState('todos');
   const [filterStatus, setFilterStatus] = useState('todos');
@@ -24,12 +25,14 @@ function Alertas() {
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const [monitoramentosData, circuitosData] = await Promise.all([
+        const [monitoramentosData, circuitosData, statusData] = await Promise.all([
           api.getMonitoramento(),
           api.getCircuitos(),
+          api.getStatus(),
         ]);
         setMonitoramentos(monitoramentosData);
         setCircuitos(circuitosData);
+        setStatusList(statusData);
       } catch (err) {
         console.error('Erro ao carregar dados:', err);
         setErro('Não foi possível carregar os alertas da API.');
@@ -40,10 +43,12 @@ function Alertas() {
     fetchData();
   }, []);
 
-  // Gerado uma vez por carga de dados (antes rodava a cada tecla digitada)
+  // Gerado uma vez por carga de dados (antes rodava a cada tecla digitada).
+  // Motor: envelope operacional por circuito + eventos de status da própria
+  // leitura (alerta/desligamento registrados pela planta).
   const alertasBase = useMemo(
-    () => gerarAlertas(monitoramentos, circuitos),
-    [monitoramentos, circuitos]
+    () => gerarAlertas(monitoramentos, circuitos, statusList),
+    [monitoramentos, circuitos, statusList]
   );
 
   const alerts = useMemo(
@@ -91,6 +96,72 @@ function Alertas() {
   };
 
   const getStatusClass = (status) => (status === 'Reconhecido' ? 'status-acknowledged' : 'status-pending');
+
+  // Recomendações por família de alarme (baseadas em procedimentos de usina)
+  const recomendacoesDe = (a) => {
+    const id = String(a.id);
+    if (id.startsWith('op-desligamento')) {
+      return [
+        'Confirmar causa do desarme no registro operacional do turno',
+        'Verificar parâmetros do circuito no momento da parada',
+        'Checar liberação para religamento conforme procedimento',
+        'Notificar sala de controle e supervisor de turno',
+      ];
+    }
+    if (id.startsWith('op-alerta')) {
+      return [
+        'Acompanhar evolução dos parâmetros do circuito',
+        'Registrar observação no diário de operação',
+        'Acionar manutenção preventiva se persistir',
+      ];
+    }
+    if (id.startsWith('rad')) {
+      return [
+        'Comparar com monitor de radiação independente (descarte de falha de instrumento)',
+        'Verificar integridade de barreiras (blindagem, contenção)',
+        'Notificar supervisão de radioproteção imediatamente',
+        'Restringir acesso à área até confirmação',
+      ];
+    }
+    if (id.startsWith('press')) {
+      return [
+        'Conferir pressurizador / válvulas de alívio do circuito',
+        'Verificar pressão em instrumento redundante',
+        'Caso persista, reduzir potência conforme procedimento',
+      ];
+    }
+    if (id.startsWith('temp')) {
+      return [
+        'Verificar regime de refrigeração do circuito',
+        'Conferir leitura com sensor redundante',
+        'Avaliar redução de potência se a tendência continuar',
+      ];
+    }
+    if (id.startsWith('vazao')) {
+      return [
+        'Verificar bombas de circulação do circuito',
+        'Checar posição de válvulas e restrições de linha',
+        'Confirmar com instrumento redundante antes de atuar',
+      ];
+    }
+    if (id.startsWith('vib')) {
+      return [
+        'Programar análise de vibração (espectro) no equipamento',
+        'Verificar alinhamento e fixação de mancais',
+        'Monitorar tendência antes de programar parada',
+      ];
+    }
+    if (id.startsWith('niv')) {
+      return [
+        'Verificar sistema de reposição de refrigerante',
+        'Pesquisar vazamento interno/externo no circuito',
+      ];
+    }
+    return [
+      'Registrar para análise de tendência',
+      'Comparar com o projetado para o circuito',
+    ];
+  };
 
   const reconhecerAlerta = () => {
     if (!alertaSelecionado) return;
@@ -151,7 +222,6 @@ function Alertas() {
             <option value="todos">Todos os níveis</option>
             <option value="Crítico">Crítico</option>
             <option value="Atenção">Atenção</option>
-            <option value="Info">Info</option>
           </select>
           <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
             <option value="todos">Todos os status</option>
@@ -274,27 +344,9 @@ function Alertas() {
               <div className="detail-section">
                 <label>Recomendações</label>
                 <ul className="recommendations-list">
-                  {alertaSelecionado.nivel === 'Crítico' && (
-                    <>
-                      <li>Notificar supervisor imediatamente</li>
-                      <li>Verificar status do equipamento</li>
-                      <li>Registrar observações no sistema</li>
-                      <li>Considerar isolamento do circuito se necessário</li>
-                    </>
-                  )}
-                  {alertaSelecionado.nivel === 'Atenção' && (
-                    <>
-                      <li>Monitorar evolução do parâmetro</li>
-                      <li>Verificar histórico recente</li>
-                      <li>Preparar manutenção preventiva se necessário</li>
-                    </>
-                  )}
-                  {alertaSelecionado.nivel === 'Info' && (
-                    <>
-                      <li>Registrar para análise futura</li>
-                      <li>Nenhuma ação imediata necessária</li>
-                    </>
-                  )}
+                  {recomendacoesDe(alertaSelecionado).map((rec) => (
+                    <li key={rec}>{rec}</li>
+                  ))}
                 </ul>
               </div>
 

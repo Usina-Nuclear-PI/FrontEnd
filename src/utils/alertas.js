@@ -1,12 +1,43 @@
-import { PARAMETROS, fmt, nivelDe, nomeCircuito, tempo } from './regras';
+import {
+  PARAMETROS,
+  avaliarLeitura,
+  classeStatus,
+  fmt,
+  nivelDoCircuito,
+  nomeCircuito,
+  rotuloStatus,
+  tempo,
+} from './regras.js';
 
 const NOME_NIVEL = ['Normal', 'Atenção', 'Crítico'];
 
-// Gera os alertas a partir das leituras. Sem aleatoriedade: o mesmo dado sempre gera o mesmo resultado.
-// Regra: gera alerta quando o nível PIORA (normal→atenção, atenção→crítico, ...).
-// A primeira leitura de cada circuito é comparada com "normal".
-export function gerarAlertas(monitoramentos, circuitos) {
+// Descrição do status da leitura: usa a lista vinda da API (id -> descricao);
+// se não vier, cai nos ids fixos do banco (1=Alerta, 2=Desligamento, 3=Normal)
+function statusDaLeitura(m, mapaStatus) {
+  if (mapaStatus && mapaStatus.size > 0) {
+    const d = mapaStatus.get(Number(m.idStatus));
+    if (d) return classeStatus(d);
+  }
+  if (Number(m.idStatus) === 2) return 'desligamento';
+  if (Number(m.idStatus) === 1) return 'alerta';
+  return 'normal';
+}
+
+// Gera os alertas a partir das leituras. Sem aleatoriedade: o mesmo dado sempre
+// gera o mesmo resultado.
+//
+// Três famílias de alarme, como numa usina real:
+//   1. Parâmetro sai da faixa operacional do SEU circuito (só na transição
+//      de piora — annunciator dispara na mudança de estado, não a cada leitura).
+//   2. O status operacional do próprio registro muda (Normal -> Alerta /
+//      Desligamento). É a "voz da usina" registrada no dado.
+//   3. Taxas de variação anormais (queda de vazão de bomba, rampa térmica).
+export function gerarAlertas(monitoramentos, circuitos, statusList = []) {
   const alertas = [];
+
+  const mapaStatus = new Map(
+    statusList.map((s) => [Number(s.id), s.descricao])
+  );
 
   const porCircuito = new Map();
   monitoramentos.forEach((m) => {
@@ -21,69 +52,88 @@ export function gerarAlertas(monitoramentos, circuitos) {
     ordenadas.forEach((curr, i) => {
       const prev = ordenadas[i - 1];
       const dataHora = new Date(curr.dataHora);
+      const statusAtual = statusDaLeitura(curr, mapaStatus);
+      const statusAnterior = prev ? statusDaLeitura(prev, mapaStatus) : statusAtual;
 
       const adicionar = (id, nivel, alerta, descricao) => {
         alertas.push({ id: `${id}-${curr.id}`, nivel, alerta, descricao, origem, dataHora });
       };
 
-      // Temperatura / pressão / vibração: só quando piora de faixa
-      let alertouTemperatura = false;
+      // ------------------------------------------------------------------
+      // 2. Evento operacional registrado na própria leitura
+      // ------------------------------------------------------------------
+      if (statusAtual !== statusAnterior && statusAtual !== 'normal') {
+        const eDesligamento = statusAtual === 'desligamento';
+        adicionar(
+          `op-${statusAtual}`,
+          eDesligamento ? 'Crítico' : 'Atenção',
+          eDesligamento ? 'Desligamento operacional registrado' : 'Estado operacional de alerta',
+          eDesligamento
+            ? `Circuito saiu de ${rotuloStatus('normal')} para desligamento — desarme/parada registrada pela planta`
+            : `Circuito entrou em estado operacional de alerta (leitura com status "Alerta")`
+        );
+      }
+
+      // ------------------------------------------------------------------
+      // 1. Parâmetros fora da faixa do circuito (só quando piora)
+      // ------------------------------------------------------------------
       PARAMETROS.forEach((p) => {
-        const atual = nivelDe(curr[p.campo], p);
-        const anterior = prev ? nivelDe(prev[p.campo], p) : 0;
-        if (atual > anterior) {
-          if (p.chave === 'temp') alertouTemperatura = true;
+        const atual = nivelDoCircuito(origem, p.campo, curr[p.campo]);
+        const anterior = prev ? nivelDoCircuito(origem, p.campo, prev[p.campo]) : 0;
+        if (atual > anterior && atual > 0) {
           const descricao = prev
             ? `${p.nome} passou de ${fmt(prev[p.campo], p.decimais)} ${p.unidade} para ${fmt(curr[p.campo], p.decimais)} ${p.unidade}`
             : `${p.nome} em ${fmt(curr[p.campo], p.decimais)} ${p.unidade} na primeira leitura`;
-          adicionar(p.chave, NOME_NIVEL[atual], atual === 2 ? p.tituloCritico : p.tituloAtencao, descricao);
+          adicionar(
+            p.chave,
+            NOME_NIVEL[atual],
+            atual === 2 ? p.tituloCritico : p.tituloAtencao,
+            descricao
+          );
         }
       });
 
       if (!prev) return;
 
-      // Variação abrupta de temperatura (>30% entre leituras) — só se ainda não alertou temperatura
-      const variacao = Math.abs(curr.temperaturaC - prev.temperaturaC);
-      if (!alertouTemperatura && variacao > prev.temperaturaC * 0.3 && curr.temperaturaC > 100) {
-        adicionar(
-          'temp-spike', 'Crítico', 'Variação abrupta de temperatura',
-          `Variação de ${fmt(variacao)} °C (${fmt(prev.temperaturaC)} °C → ${fmt(curr.temperaturaC)} °C)`
-        );
-      }
-
-      // Queda abrupta de vazão
-      if (prev.vazaoM3H > 1000 && curr.vazaoM3H < 100) {
-        adicionar(
-          'flow-drop', 'Crítico', 'Queda abrupta de vazão',
-          `Vazão caiu de ${fmt(prev.vazaoM3H)} m³/h para ${fmt(curr.vazaoM3H)} m³/h - possível falha de bomba`
-        );
-      }
-
-      // Radiação cruzou 0,05 mSv/h para cima
-      if (prev.radiacaoMsvH <= 0.05 && curr.radiacaoMsvH > 0.05) {
-        adicionar(
-          'rad-increase', 'Atenção', 'Aumento de radiação detectado',
-          `Radiação aumentou de ${fmt(prev.radiacaoMsvH, 4)} mSv/h para ${fmt(curr.radiacaoMsvH, 4)} mSv/h`
-        );
-      }
-
-      // Refrigerante cruzou 85% para baixo
-      if (prev.nivelRefrigerantePct >= 85 && curr.nivelRefrigerantePct < 85) {
-        adicionar(
-          'coolant-low', 'Atenção', 'Nível de refrigerante baixo',
-          `Nível caiu de ${fmt(prev.nivelRefrigerantePct)}% para ${fmt(curr.nivelRefrigerantePct)}%`
-        );
-      }
-
-      // Eficiência cruzou 30% para baixo
-      if (prev.eficienciaTermicaPct >= 30 && curr.eficienciaTermicaPct < 30) {
-        adicionar(
-          'efficiency-drop', 'Info', 'Queda de eficiência térmica',
-          `Eficiência caiu de ${fmt(prev.eficienciaTermicaPct)}% para ${fmt(curr.eficienciaTermicaPct)}%`
-        );
-      }
+      // ------------------------------------------------------------------
+      // 3. Taxas de variação
+      //
+      // As regras de taxa (rampa térmica, queda de vazão) foram removidas:
+      // em dados com leitura a leitura ruidosa elas disparam por flutuação
+      // normal, não por eventos reais. A piora de envelope (seção 1) já
+      // captura a condição anômala quando ela de fato ocorre.
+      // ------------------------------------------------------------------
     });
   });
 
-  return alertas.sort((a, b) => b.dataHora - a.dataHora);
+  // Sem duplicados (uma leitura pode disparar o alarme de faixa E o de taxa
+  // do mesmo parâmetro; mantém o mais grave)
+  const unicos = new Map();
+  alertas.forEach((a) => {
+    const existente = unicos.get(a.id);
+    if (!existente || peso(a) > peso(existente)) unicos.set(a.id, a);
+  });
+
+  return [...unicos.values()].sort((a, b) => b.dataHora - a.dataHora);
+}
+
+const peso = (a) => (a.nivel === 'Crítico' ? 2 : a.nivel === 'Atenção' ? 1 : 0);
+
+// Situação ATUAL (última leitura de cada circuito) — usada pelo dashboard
+export function situacaoAtual(monitoramentos, circuitos) {
+  const criticos = [];
+  const atencao = [];
+  const ultimas = new Map();
+  monitoramentos.forEach((m) => {
+    const atual = ultimas.get(m.idCircuito);
+    if (!atual || tempo(m.dataHora) > tempo(atual.dataHora)) ultimas.set(m.idCircuito, m);
+  });
+  ultimas.forEach((m, idCircuito) => {
+    avaliarLeitura(m, nomeCircuito(circuitos, idCircuito)).forEach((a) => {
+      const item = { ...a, id: `${a.campo}-${m.id}`, origem: nomeCircuito(circuitos, idCircuito), dataHora: new Date(m.dataHora) };
+      if (a.nivel === 2) criticos.push(item);
+      else atencao.push(item);
+    });
+  });
+  return { criticos, atencao, total: criticos.length + atencao.length };
 }

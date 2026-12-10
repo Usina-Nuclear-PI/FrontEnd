@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Search, Plus, X } from 'lucide-react';
 import { LineChart, Line, ResponsiveContainer } from 'recharts';
 import api from '../services/api';
-import { TIPOS_SENSOR, estaOnline, fmt, maisRecentesPrimeiro, referenciaTempo } from '../utils/regras';
+import { TIPOS_SENSOR, estaOnline, fmt, limiteDoTipo, maisRecentesPrimeiro, referenciaTempo, sensorForaDoLimite } from '../utils/regras';
 import './Sensores.css';
 
 function Sensores() {
@@ -58,14 +58,14 @@ function Sensores() {
 
       TIPOS_SENSOR.forEach((t) => {
         const valor = Number(latest[t.campo]);
-        const foraDoLimite = t.modo === 'max' ? valor > t.limite : valor < t.limite;
+        const foraDoLimite = sensorForaDoLimite(t, circuito.nome, valor);
         lista.push({
           id: `${t.prefixo}-${String(circuito.id).padStart(3, '0')}`,
           tipo: t.tipo,
-          valor: fmt(valor, t.campo === 'radiacaoMsvH' ? 3 : 1),
+          valor: fmt(valor, t.decimais),
           unidade: t.unidade,
           status,
-          limite: `${t.modo === 'max' ? 'Máx.' : 'Mín.'}: ${t.limite} ${t.unidade}`,
+          limite: limiteDoTipo(t, circuito.nome),
           foraDoLimite: Number.isFinite(valor) && foraDoLimite,
           chartData: ultimas10.map((m) => ({ value: Number(m[t.campo]) || 0 })),
           localizacao: circuito.nome,
@@ -100,7 +100,7 @@ function Sensores() {
         valor: '--',
         unidade: tipoInfo.unidade,
         status: 'offline', // ainda sem leituras
-        limite: `${tipoInfo.modo === 'max' ? 'Máx.' : 'Mín.'}: ${tipoInfo.limite} ${tipoInfo.unidade}`,
+        limite: 'Aguardando primeiro circuito',
         foraDoLimite: false,
         chartData: [],
         localizacao: novoSensor.localizacao || novoSensor.nome,

@@ -4,14 +4,11 @@ import { TrendingUp, RefreshCw } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import api from '../services/api';
 import { carregarConfig } from '../utils/storage';
+import { gerarAlertas, situacaoAtual } from '../utils/alertas';
 import {
-  PARAMETROS,
   estaOnline,
   fmt,
   maisAntigosPrimeiro,
-  maisRecentesPrimeiro,
-  nivelDe,
-  nomeCircuito,
   normalizar,
   referenciaTempo,
   tempo,
@@ -82,42 +79,26 @@ function Dashboard() {
     return monitoramentos.reduce((a, b) => (tempo(b.dataHora) > tempo(a.dataHora) ? b : a));
   }, [monitoramentos]);
 
-  // Alertas ATIVOS = situação atual (última leitura de cada circuito)
-  const alertas = useMemo(() => {
-    let criticos = 0;
-    let atencao = 0;
-    ultimas.forEach((m) => {
-      PARAMETROS.forEach((p) => {
-        const nivel = nivelDe(m[p.campo], p);
-        if (nivel === 2) criticos++;
-        else if (nivel === 1) atencao++;
-      });
-    });
-    return { total: criticos + atencao, criticos, atencao };
-  }, [ultimas]);
+  // Alertas ATIVOS = situação atual (última leitura de cada circuito contra a
+  // faixa operacional do SEU circuito)
+  const alertas = useMemo(
+    () => situacaoAtual(monitoramentos, circuitos),
+    [monitoramentos, circuitos]
+  );
 
+  // Últimos eventos reais (motor de alertas: envelope por circuito + status
+  // operacional registrado pela planta)
   const recentAlerts = useMemo(() => {
-    const lista = [];
-    maisRecentesPrimeiro(monitoramentos).slice(0, 100).forEach((m) => {
-      const sensor = nomeCircuito(circuitos, m.idCircuito);
-      const time = new Date(m.dataHora).toLocaleString('pt-BR', {
+    return gerarAlertas(monitoramentos, circuitos, statusList).slice(0, 4).map((a) => ({
+      id: a.id,
+      title: a.alerta,
+      sensor: a.origem,
+      time: a.dataHora.toLocaleString('pt-BR', {
         day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
-      });
-      PARAMETROS.forEach((p) => {
-        const nivel = nivelDe(m[p.campo], p);
-        if (nivel > 0) {
-          lista.push({
-            id: `${p.chave}-${m.id}`,
-            title: nivel === 2 ? p.tituloCritico : p.tituloAtencao,
-            sensor,
-            time,
-            level: nivel === 2 ? 'critical' : 'warning',
-          });
-        }
-      });
-    });
-    return lista.slice(0, 4);
-  }, [monitoramentos, circuitos]);
+      }),
+      level: a.nivel === 'Crítico' ? 'critical' : 'warning',
+    }));
+  }, [monitoramentos, circuitos, statusList]);
 
   // Gráfico: um circuito por vez (misturar circuitos gerava uma linha em zigue-zague)
   const idGrafico = circuitoGrafico || String(circuitos[0]?.id ?? '');
@@ -138,6 +119,7 @@ function Dashboard() {
     const status = statusList.find((s) => s.id === latestReading.idStatus);
     const descricao = normalizar(status?.descricao);
     if (descricao.includes('normal')) return { status: 'NORMAL', className: 'status-normal' };
+    if (descricao.includes('deslig')) return { status: 'DESLIGADO', className: 'status-critical' };
     if (descricao.includes('alerta') || descricao.includes('atencao')) {
       return { status: 'ATENÇÃO', className: 'status-warning' };
     }
@@ -209,7 +191,7 @@ function Dashboard() {
             <div className="status-label">ALERTAS ATIVOS</div>
             <div className="status-value">{String(alertas.total).padStart(2, '0')}</div>
             <div className="status-info">
-              {alertas.criticos} crítico{alertas.criticos !== 1 ? 's' : ''} • {alertas.atencao} atenção
+              {alertas.criticos.length} crítico{alertas.criticos.length !== 1 ? 's' : ''} • {alertas.atencao.length} atenção
             </div>
           </div>
         )}
